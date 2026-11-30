@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct EngineInfo: Equatable, Sendable { var path: String, version: String }
 
@@ -40,6 +41,15 @@ struct Connection: Sendable {
             ? "The 1Password SSH agent socket is unavailable. Open 1Password → Settings → Developer, enable Use the SSH Agent, then test again."
             : "The custom SSH agent socket is unavailable. Enter the path to a running agent’s socket, then test again."
         guard path.hasPrefix("/"), !path.hasControls else { throw Problem(unavailable) }
+        if job.agent == .onePassword {
+            // Open the protected directory so macOS can ask for app data access.
+            let directory = (path as NSString).deletingLastPathComponent
+            guard let handle = opendir(directory) else {
+                if errno == EPERM || errno == EACCES { throw socketAccessDenied() }
+                throw Problem(unavailable)
+            }
+            closedir(handle)
+        }
         guard stat(path, &s) == 0 else {
             if errno == EPERM || errno == EACCES { throw socketAccessDenied() }
             throw Problem(unavailable)

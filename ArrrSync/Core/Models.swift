@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct Problem: LocalizedError, Sendable {
     enum Kind: Sendable { case safety, network, partial, failure }
@@ -31,11 +32,13 @@ struct FolderID: Codable, Equatable {
         var info = stat()
         guard path.hasPrefix("/"), path != "/", physical == path,
               !path.hasControls else { throw Problem("Choose an accessible local directory on its original volume.") }
-        guard stat(path, &info) == 0 else {
+        // Opening the folder lets macOS request access to protected locations.
+        guard let handle = opendir(path) else {
             if errno == EPERM || errno == EACCES { throw accessDenied() }
             throw Problem("The selected directory is unavailable.")
         }
-        guard info.st_mode & S_IFMT == S_IFDIR else { throw Problem("Choose an accessible local directory on its original volume.") }
+        defer { closedir(handle) }
+        guard fstat(dirfd(handle), &info) == 0 else { throw Problem("The selected directory is unavailable.") }
         guard access(path, R_OK | X_OK) == 0 else { throw accessDenied() }
         return Self(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino)
     }
