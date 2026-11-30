@@ -36,10 +36,23 @@ struct Connection: Sendable {
         let input = job.agent == .onePassword ? "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" : job.socket
         let path = (input as NSString).expandingTildeInPath
         var s = stat()
-        guard path.hasPrefix("/"), !path.hasControls, stat(path, &s) == 0, s.st_mode & S_IFMT == S_IFSOCK, access(path, W_OK) == 0 else {
-            throw Problem("The selected SSH agent socket is unavailable. Enable the agent in 1Password or choose an accessible socket.")
+        let unavailable = job.agent == .onePassword
+            ? "The 1Password SSH agent socket is unavailable. Open 1Password → Settings → Developer, enable Use the SSH Agent, then test again."
+            : "The custom SSH agent socket is unavailable. Enter the path to a running agent’s socket, then test again."
+        guard path.hasPrefix("/"), !path.hasControls else { throw Problem(unavailable) }
+        guard stat(path, &s) == 0 else {
+            if errno == EPERM || errno == EACCES { throw socketAccessDenied() }
+            throw Problem(unavailable)
+        }
+        guard s.st_mode & S_IFMT == S_IFSOCK else { throw Problem(unavailable) }
+        guard access(path, W_OK) == 0 else {
+            if errno == EPERM || errno == EACCES { throw socketAccessDenied() }
+            throw Problem(unavailable)
         }
         return path
+    }
+    private static func socketAccessDenied() -> Problem {
+        Problem("ArrrSync couldn’t access the SSH agent socket. If macOS asks to let ArrrSync access data from other apps, click Allow, then test again. Otherwise check that your user account can access the socket.")
     }
     static func options(_ job: Job) -> [String] {
         var args = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none", "-oRequestTTY=no", "-oConnectTimeout=12", "-oServerAliveInterval=15", "-oServerAliveCountMax=3","-oPreferredAuthentications=publickey","-oPermitLocalCommand=no"]

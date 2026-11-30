@@ -18,7 +18,11 @@ struct FolderID: Codable, Equatable {
     let device: UInt64
     let inode: UInt64
     static func physicalPath(_ path: String) throws -> String {
-        guard !path.hasControls, let resolved = realpath(path, nil) else { throw Problem("The selected directory is unavailable.") }
+        guard !path.hasControls else { throw Problem("The selected directory is unavailable.") }
+        guard let resolved = realpath(path, nil) else {
+            if errno == EPERM || errno == EACCES { throw accessDenied() }
+            throw Problem("The selected directory is unavailable.")
+        }
         defer { free(resolved) }
         return String(cString: resolved)
     }
@@ -26,9 +30,17 @@ struct FolderID: Codable, Equatable {
         let physical = try physicalPath(path)
         var info = stat()
         guard path.hasPrefix("/"), path != "/", physical == path,
-              !path.hasControls, stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-              access(path, R_OK | X_OK) == 0 else { throw Problem("Choose an accessible local directory on its original volume.") }
+              !path.hasControls else { throw Problem("Choose an accessible local directory on its original volume.") }
+        guard stat(path, &info) == 0 else {
+            if errno == EPERM || errno == EACCES { throw accessDenied() }
+            throw Problem("The selected directory is unavailable.")
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else { throw Problem("Choose an accessible local directory on its original volume.") }
+        guard access(path, R_OK | X_OK) == 0 else { throw accessDenied() }
         return Self(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino)
+    }
+    private static func accessDenied() -> Problem {
+        Problem("Choose the local folder again and allow access if macOS asks. If access was denied, check ArrrSync in System Settings → Privacy & Security → Files & Folders.")
     }
 }
 

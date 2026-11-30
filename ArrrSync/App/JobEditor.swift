@@ -25,8 +25,14 @@ struct JobEditor: View {
                     TextField("Username (optional)", text: $job.user)
                     TextField("Port (optional)", text: $job.port)
                     Picker("SSH agent", selection: $job.agent) { ForEach(Agent.allCases, id: \.self) { Text($0.rawValue) } }
+                    if job.agent == .onePassword {
+                        Text("Enable Use the SSH Agent in 1Password’s Developer settings. When testing, allow ArrrSync to access data from other apps if macOS asks, then approve the SSH request in 1Password.")
+                            .foregroundStyle(.secondary)
+                    }
                     if job.agent == .custom { TextField("Agent socket path", text: $job.socket) }
                     TextField("Absolute server directory", text: $job.destination)
+                    Text("For a server on your local network, allow ArrrSync to connect if macOS asks. You can review access in System Settings → Privacy & Security → Local Network.")
+                        .foregroundStyle(.secondary)
                     Button(checking ? "Testing…" : "Test Connection") {
                         checking = true
                         checkTask = Task {

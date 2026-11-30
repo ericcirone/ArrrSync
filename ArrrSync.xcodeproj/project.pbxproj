@@ -125,6 +125,8 @@
 				<string>YES</string>
 				<key>INFOPLIST_KEY_LSApplicationCategoryType</key>
 				<string>public.app-category.utilities</string>
+				<key>INFOPLIST_KEY_NSLocalNetworkUsageDescription</key>
+				<string>ArrrSync connects to the SSH servers you choose to preview and upload files.</string>
 				<key>MARKETING_VERSION</key>
 				<string>0.1</string>
 				<key>PRODUCT_BUNDLE_IDENTIFIER</key>
@@ -157,6 +159,8 @@
 				<string>YES</string>
 				<key>INFOPLIST_KEY_LSApplicationCategoryType</key>
 				<string>public.app-category.utilities</string>
+				<key>INFOPLIST_KEY_NSLocalNetworkUsageDescription</key>
+				<string>ArrrSync connects to the SSH servers you choose to preview and upload files.</string>
 				<key>MARKETING_VERSION</key>
 				<string>0.1</string>
 				<key>PRODUCT_BUNDLE_IDENTIFIER</key>
