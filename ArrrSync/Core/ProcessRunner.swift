@@ -103,6 +103,10 @@ struct ProcessRunner: Running {
     static func classify(_ code: Int32, _ diagnostic: String) -> Problem {
         let text = diagnostic.lowercased()
         // Only retain known messages. Remote banners, environment and key paths can contain secrets.
+        // OpenSSH: "No ED25519 host key is known for x and you have requested strict checking."
+        if text.contains("host key is known for") && !text.contains("has changed") && !text.contains("identification has changed") {
+            return Problem("This Mac doesn’t recognize the server’s host key yet. Select Review Server Key to compare its fingerprint with the one your server or hosting provider shows, then trust it.", .safety, code, recovery: .trustHost)
+        }
         if text.contains("host key") || text.contains("identification has changed") {
             return Problem("Host key verification failed. Investigate changes and verify the fingerprint through a trusted channel before enrolling the host in Terminal.", .safety, code)
         }

@@ -1,13 +1,22 @@
 import Foundation
 import Darwin
 
+enum Recovery: Sendable, Equatable {
+    /// macOS denied file or app data access. Full Disk Access can't be granted programmatically.
+    case privacySettings
+    /// The server's host key isn't in known_hosts yet.
+    case trustHost
+}
+
 struct Problem: LocalizedError, Sendable {
     enum Kind: Sendable { case safety, network, partial, failure }
     var message: String
     var kind: Kind = .safety
     var code: Int32? = nil
-    init(_ message: String, _ kind: Kind = .safety, _ code: Int32? = nil) {
-        self.message = message; self.kind = kind; self.code = code
+    /// A step the user can take from the UI to resolve the problem.
+    var recovery: Recovery? = nil
+    init(_ message: String, _ kind: Kind = .safety, _ code: Int32? = nil, recovery: Recovery? = nil) {
+        self.message = message; self.kind = kind; self.code = code; self.recovery = recovery
     }
     var errorDescription: String? { message }
 }
@@ -43,7 +52,7 @@ struct FolderID: Codable, Equatable {
         return Self(device: UInt64(UInt32(bitPattern: info.st_dev)), inode: info.st_ino)
     }
     private static func accessDenied() -> Problem {
-        Problem("Choose the local folder again and allow access if macOS asks. If access was denied, check ArrrSync in System Settings → Privacy & Security → Files & Folders.")
+        Problem("macOS blocked access to this folder. Choose the folder again and allow access if macOS asks. If you denied access earlier, turn on ArrrSync in Privacy & Security → Full Disk Access.", recovery: .privacySettings)
     }
 }
 

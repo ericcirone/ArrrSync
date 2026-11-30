@@ -82,6 +82,10 @@ struct Request {
         try unique(identity, for: job.id)
         return identity
     }
+    func scanHostKey(_ job: Job) async throws -> HostKey { try await transfer.connection.scanHostKey(job) }
+    func trust(_ key: HostKey) async throws {
+        try await Task.detached { try Connection.trust(key) }.value
+    }
     func unique(_ value: EndpointID, for id: UUID) throws {
         for other in data.jobs where other.id != id {
             guard let endpoint = other.validation else { continue }

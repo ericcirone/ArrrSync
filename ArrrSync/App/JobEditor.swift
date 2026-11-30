@@ -5,8 +5,12 @@ struct JobEditor: View {
     @Environment(\.dismiss) var dismiss
     @State var job: Job
     let test: (Job) async throws -> EndpointID
+    let scanHostKey: (Job) async throws -> HostKey
+    let trust: (HostKey) async throws -> Void
     let save: (Job) throws -> Void
     @State private var feedback = ""
+    @State private var recovery: Recovery?
+    @State private var hostKey: HostKey?
     @State private var checking = false
     @State private var checkTask: Task<Void, Never>?
     var body: some View {
@@ -33,16 +37,14 @@ struct JobEditor: View {
                     TextField("Absolute server directory", text: $job.destination)
                     Text("For a server on your local network, allow ArrrSync to connect if macOS asks. You can review access in System Settings → Privacy & Security → Local Network.")
                         .foregroundStyle(.secondary)
-                    Button(checking ? "Testing…" : "Test Connection") {
-                        checking = true
-                        checkTask = Task {
-                            defer { checking = false }
-                            do { job.validation = try await test(job); feedback = "Connection verified." }
-                            catch { job.validation = nil; job.enabled = false; feedback = error.localizedDescription }
-                        }
-                    }
+                    Button(checking ? "Testing…" : "Test Connection") { runTest() }
                     Text(feedback.isEmpty ? (job.validation == nil ? "Connection requires validation." : "Connection verified.") : feedback)
                         .foregroundStyle(.secondary).textSelection(.enabled)
+                    if recovery == .trustHost {
+                        Button("Review Server Key…") { reviewHostKey() }
+                    } else if recovery == .privacySettings {
+                        Button("Open Privacy Settings") { Self.openPrivacySettings() }
+                    }
                 }
                 Section("Upload options") {
                     Text("Copy adds and updates files. Existing server edits may be overwritten. Files found only on the server are kept.").foregroundStyle(.secondary)
@@ -65,19 +67,58 @@ struct JobEditor: View {
                 Button("Cancel") { checkTask?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     do { if job.validation == nil || job.schedule == .manual { job.enabled = false }; try save(job); dismiss() }
-                    catch { feedback = error.localizedDescription }
+                    catch { show(error) }
                 }.keyboardShortcut(.defaultAction).disabled(checking || job.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding()
         }.frame(width: 540, height: 640)
+        .alert("Trust this server?", isPresented: Binding(get: { hostKey != nil }, set: { if !$0 { hostKey = nil } }), presenting: hostKey) { key in
+            Button("Trust and Test Again") { trustAndTest(key) }
+            Button("Cancel", role: .cancel) { hostKey = nil }
+        } message: { key in
+            Text("\(job.host) presented this host key:\n\n\(key.fingerprints.joined(separator: "\n"))\n\nTrust it only if it matches the fingerprint shown by your server or hosting provider. ArrrSync will add it to \((key.file as NSString).abbreviatingWithTildeInPath).")
+        }
         .onChange(of: [job.source, job.host, job.user, job.port, job.destination, job.agent.rawValue, job.socket]) {
-            job.validation = nil; job.enabled = false; feedback = ""
+            job.validation = nil; job.enabled = false; feedback = ""; recovery = nil
         }.onDisappear { checkTask?.cancel() }
+    }
+    private func show(_ error: Error) {
+        feedback = error.localizedDescription
+        recovery = (error as? Problem)?.recovery
+    }
+    private func runTest() {
+        checking = true; recovery = nil
+        checkTask = Task {
+            defer { checking = false }
+            do { job.validation = try await test(job); feedback = "Connection verified." }
+            catch is CancellationError { feedback = "" }
+            catch { job.validation = nil; job.enabled = false; show(error) }
+        }
+    }
+    private func reviewHostKey() {
+        checking = true
+        checkTask = Task {
+            defer { checking = false }
+            do { hostKey = try await scanHostKey(job) }
+            catch is CancellationError {}
+            catch { show(error) }
+        }
+    }
+    private func trustAndTest(_ key: HostKey) {
+        hostKey = nil
+        Task {
+            do { try await trust(key); runTest() }
+            catch { show(error) }
+        }
+    }
+    static func openPrivacySettings() {
+        // Full Disk Access can only be granted by the user; this opens the right pane.
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
     }
     func choose() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { let path = try FolderID.physicalPath(url.path); job.folder = try FolderID.read(path); job.source = path; job.validation = nil; job.enabled = false }
-        catch { feedback = error.localizedDescription }
+        catch { show(error) }
     }
 }

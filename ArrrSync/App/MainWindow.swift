@@ -51,7 +51,7 @@ struct MainWindow: View {
             Button("Settings", systemImage: "gearshape") { settings() }
         }
         .frame(minWidth: 780, minHeight: 480)
-        .sheet(item: $model.editor) { job in JobEditor(job: job, test: model.test, save: model.save) }
+        .sheet(item: $model.editor) { job in JobEditor(job: job, test: model.test, scanHostKey: model.scanHostKey, trust: model.trust, save: model.save) }
         .sheet(item: Binding(get: { model.editor == nil ? model.previews.first : nil }, set: { value in if value == nil && !model.previews.isEmpty { model.previews.removeFirst() } })) { plan in
             PreviewSheet(plan: plan, model: model)
         }

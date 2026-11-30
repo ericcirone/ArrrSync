@@ -2,6 +2,10 @@ import Foundation
 import Darwin
 
 struct EngineInfo: Equatable, Sendable { var path: String, version: String }
+/// A server key captured for the user to review before it's added to known_hosts.
+struct HostKey: Sendable, Equatable {
+    var entries: [String], fingerprints: [String], file: String
+}
 
 struct Connection: Sendable {
     var runner: any Running = ProcessRunner()
@@ -62,7 +66,7 @@ struct Connection: Sendable {
         return path
     }
     private static func socketAccessDenied() -> Problem {
-        Problem("ArrrSync couldn’t access the SSH agent socket. If macOS asks to let ArrrSync access data from other apps, click Allow, then test again. Otherwise check that your user account can access the socket.")
+        Problem("macOS blocked ArrrSync from the SSH agent socket. If macOS asks to let ArrrSync access data from other apps, click Allow, then test again. If you denied access earlier, turn on ArrrSync in Privacy & Security → Full Disk Access.", recovery: .privacySettings)
     }
     static func options(_ job: Job) -> [String] {
         var args = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none", "-oRequestTTY=no", "-oConnectTimeout=12", "-oServerAliveInterval=15", "-oServerAliveCountMax=3","-oPreferredAuthentications=publickey","-oPermitLocalCommand=no",
@@ -95,8 +99,69 @@ struct Connection: Sendable {
                 ? "The 1Password SSH agent has no keys available. Unlock 1Password and check that your SSH key is in a vault the agent uses (Settings → Developer → SSH Agent), then test again."
                 : "The SSH agent has no keys. Add your key to the agent, then test again.")
         } catch let error as Problem where error.code == 2 {
-            throw Problem("ArrrSync couldn’t connect to the \(name). Make sure it’s running and unlocked. If macOS asks to let ArrrSync access data from other apps, click Allow, then test again.")
+            throw Problem("ArrrSync couldn’t connect to the \(name). Make sure it’s running and unlocked. If macOS asks to let ArrrSync access data from other apps, click Allow. If you denied access earlier, turn on ArrrSync in Privacy & Security → Full Disk Access.", recovery: .privacySettings)
         }
+    }
+    /// Where ssh stores newly trusted keys for this job: the first UserKnownHostsFile from `ssh -G`.
+    static func knownHostsFile(_ config: [String]) throws -> String {
+        let fallback = "~/.ssh/known_hosts"
+        var value = config.first { $0.hasPrefix("userknownhostsfile ") }.map { String($0.dropFirst("userknownhostsfile ".count)) } ?? fallback
+        if value.hasPrefix("\"") { value = String(value.dropFirst().prefix { $0 != "\"" }) }
+        else { value = String(value.prefix { $0 != " " }) }
+        if value.isEmpty { value = fallback }
+        let path = (value as NSString).expandingTildeInPath
+        guard path.hasPrefix("/"), !path.contains("%"), path != "/dev/null", !path.hasControls else {
+            throw Problem("Your SSH configuration uses a custom known hosts setting. Connect once in Terminal to trust this server.")
+        }
+        return path
+    }
+    /// Fetch the key the server presents, as ssh itself would record it (aliases, HostKeyAlias,
+    /// ports, ProxyJump, hashing), without authenticating or touching the user's known_hosts.
+    func scanHostKey(_ job: Job) async throws -> HostKey {
+        try job.check()
+        let config = try await output(Command(path: "/usr/bin/ssh", args: Self.options(job) + ["-G", job.host], timeout: 15))
+        let file = try Self.knownHostsFile(config)
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "ArrrSync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let scratch = directory.appending(path: "known_hosts").path
+        // ssh uses the first value it sees for each option, so these overrides precede the job options.
+        let probe = ["-oStrictHostKeyChecking=accept-new", "-oUserKnownHostsFile=\"\(scratch)\"", "-oGlobalKnownHostsFile=/dev/null",
+                     "-oIdentityAgent=none", "-oIdentitiesOnly=yes", "-oPreferredAuthentications=password", "-oKbdInteractiveAuthentication=no"]
+        var failure: Error?
+        // Authentication is expected to fail; only the key exchange matters.
+        do { try await runner.run(Command(path: "/usr/bin/ssh", args: probe + Self.options(job) + [job.host, "true"], timeout: 30), record: { _ in }) }
+        catch is CancellationError { throw CancellationError() } catch { failure = error }
+        let lines = ((try? String(contentsOfFile: scratch, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        guard !lines.isEmpty else {
+            if let problem = failure as? Problem, problem.kind == .network { throw problem }
+            throw Problem("ArrrSync couldn’t read the server’s host key. Check the host, port and network, then try again.", .network)
+        }
+        let prints = try await output(Command(path: "/usr/bin/ssh-keygen", args: ["-l", "-E", "sha256", "-f", scratch], timeout: 15))
+        let fingerprints: [String] = prints.compactMap { line in
+            let words = line.split(separator: " ")
+            guard let print = words.first(where: { $0.hasPrefix("SHA256:") }) else { return nil }
+            let type = words.last.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "()")) } ?? "Key"
+            return type + " " + print
+        }
+        guard !fingerprints.isEmpty else { throw Problem("ArrrSync couldn’t read the server’s host key fingerprint.") }
+        return HostKey(entries: lines, fingerprints: fingerprints, file: file)
+    }
+    /// Append a reviewed key to the user's known_hosts file.
+    static func trust(_ key: HostKey) throws {
+        let url = URL(fileURLWithPath: key.file), fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if !fm.fileExists(atPath: url.path) { guard fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw Problem("Couldn’t create \(key.file).") } }
+        let handle = try FileHandle(forUpdating: url)
+        defer { try? handle.close() }
+        let end = try handle.seekToEnd()
+        var text = key.entries.joined(separator: "\n") + "\n"
+        if end > 0 {
+            try handle.seek(toOffset: end - 1)
+            if handle.readData(ofLength: 1) != Data("\n".utf8) { text = "\n" + text }
+            try handle.seekToEnd()
+        }
+        try handle.write(contentsOf: Data(text.utf8))
     }
     func identity(_ job: Job, engine: EngineInfo) async throws -> EndpointID {
         try job.check()

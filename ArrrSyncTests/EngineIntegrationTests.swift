@@ -47,6 +47,12 @@ final class EngineIntegrationTests: XCTestCase {
         if config != nil, let socket = ProcessInfo.processInfo.environment["ARRRSYNC_FIXTURE_SOCKET"] {
             job.agent = .custom; job.socket = socket
         }
+        if config != nil {
+            // The fixture's known_hosts already trusts the server; scanning must capture that same key.
+            let key = try await connection.scanHostKey(job)
+            XCTAssertFalse(key.entries.isEmpty)
+            XCTAssertTrue(key.fingerprints.allSatisfy { $0.contains("SHA256:") })
+        }
         job.validation = try await connection.identity(job, engine: engine)
         let filename = "-sail '雪'\n\t|.txt"
         try Data("one".utf8).write(to: source.appending(path: filename))
