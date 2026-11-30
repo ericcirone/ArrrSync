@@ -97,7 +97,7 @@ struct Transfer: Sendable {
         // rsync itemization alone does not distinguish a new file from a replaced symlink.
         let listing = "cd -P " + Connection.shellQuote(job.destination) +
             #" && find . ! -path . \( -type d -exec printf 'd%s\0' {} + -o -type f -exec printf 'f%s\0' {} + -o -exec printf 's%s\0' {} + \)"#
-        try await connection.runner.run(connection.ssh(job, [job.host, listing], separator: 0, timeout: 600), record: scan.inventory)
+        try await connection.runner.run(connection.script(job, listing, separator: 0, timeout: 600), record: scan.inventory)
         try await connection.runner.run(command(job, engine: engine, dry: true)) { data in
             if let change = try scan.parse(data) { scan.rows.append(change) }
         }

@@ -12,7 +12,7 @@ private struct FixtureRunner: Running {
                 for line in ["hostname fixture","port 22","user fixture"] { try record(Data(line.utf8)) }
                 return
             } else {
-                call.path = "/bin/sh"; call.args = ["-c", call.args.last!]
+                call.path = "/bin/sh"; call.args = call.input == nil ? ["-c", call.args.last!] : ["-s"]
                 call.environment["PATH"] = (engine as NSString).deletingLastPathComponent + ":/usr/bin:/bin"
             }
         } else if let i = call.args.firstIndex(of: "-e") {

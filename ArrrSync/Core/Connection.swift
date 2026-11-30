@@ -65,7 +65,9 @@ struct Connection: Sendable {
         Problem("ArrrSync couldn’t access the SSH agent socket. If macOS asks to let ArrrSync access data from other apps, click Allow, then test again. Otherwise check that your user account can access the socket.")
     }
     static func options(_ job: Job) -> [String] {
-        var args = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none", "-oRequestTTY=no", "-oConnectTimeout=12", "-oServerAliveInterval=15", "-oServerAliveCountMax=3","-oPreferredAuthentications=publickey","-oPermitLocalCommand=no"]
+        var args = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none", "-oRequestTTY=no", "-oConnectTimeout=12", "-oServerAliveInterval=15", "-oServerAliveCountMax=3","-oPreferredAuthentications=publickey","-oPermitLocalCommand=no",
+                    // OpenSSH 10.1+ logs post-quantum key exchange warnings to stderr, which would fail otherwise-successful runs.
+                    "-oLogLevel=ERROR"]
         if job.agent != .system { args.append("-oIdentityAgent=SSH_AUTH_SOCK") }
         if !job.user.isEmpty { args += ["-l", job.user] }
         if !job.port.isEmpty { args += ["-p", job.port] }
@@ -73,7 +75,28 @@ struct Connection: Sendable {
     }
     func ssh(_ job: Job, _ args: [String], separator: UInt8 = 10, timeout: TimeInterval = 45) throws -> Command {
         let socket = try Self.socket(job)
-        return Command(path: "/usr/bin/ssh", args: Self.options(job) + args, environment: socket.map { ["SSH_AUTH_SOCK": $0] } ?? [:], timeout: timeout, separator: separator)
+        // Remote shell startup files may write to stderr; callers validate stdout instead.
+        return Command(path: "/usr/bin/ssh", args: Self.options(job) + args, environment: socket.map { ["SSH_AUTH_SOCK": $0] } ?? [:], timeout: timeout, separator: separator, strictDiagnostics: false)
+    }
+    /// Run a POSIX sh script on the server regardless of the account's login shell (e.g. fish).
+    func script(_ job: Job, _ body: String, separator: UInt8 = 10, timeout: TimeInterval = 45) throws -> Command {
+        var command = try ssh(job, [job.host, "sh", "-s"], separator: separator, timeout: timeout)
+        command.input = Data(body.utf8)
+        return command
+    }
+    /// Ask the selected agent for its keys so access and empty-agent problems get specific guidance.
+    func checkAgent(_ job: Job) async throws {
+        guard let socket = try Self.socket(job) else { return }
+        let name = job.agent == .onePassword ? "1Password SSH agent" : "SSH agent"
+        do {
+            _ = try await output(Command(path: "/usr/bin/ssh-add", args: ["-l"], environment: ["SSH_AUTH_SOCK": socket], timeout: 45, strictDiagnostics: false))
+        } catch let error as Problem where error.code == 1 {
+            throw Problem(job.agent == .onePassword
+                ? "The 1Password SSH agent has no keys available. Unlock 1Password and check that your SSH key is in a vault the agent uses (Settings → Developer → SSH Agent), then test again."
+                : "The SSH agent has no keys. Add your key to the agent, then test again.")
+        } catch let error as Problem where error.code == 2 {
+            throw Problem("ArrrSync couldn’t connect to the \(name). Make sure it’s running and unlocked. If macOS asks to let ArrrSync access data from other apps, click Allow, then test again.")
+        }
     }
     func identity(_ job: Job, engine: EngineInfo) async throws -> EndpointID {
         try job.check()
@@ -94,8 +117,9 @@ struct Connection: Sendable {
         printf '%s\\n' "$actual" "$ident"
         rsync --protect-args --itemize-changes --outbuf=L --version
         """
+        try await checkAgent(job)
         let reply: [String]
-        do { reply = try await output(ssh(job, [job.host, script])) }
+        do { reply = try await output(self.script(job, script)) }
         catch let error as Problem {
             switch error.code {
             case 71: throw Problem("The server directory must exist and allow reading, writing and traversal.", .safety, 71)
