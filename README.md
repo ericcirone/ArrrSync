@@ -1,3 +1,5 @@
+![ArrrSync app icon](ArrrSync/Assets.xcassets/AppIcon.appiconset/ship-128.png)
+
 # ArrrSync
 
 **Ship your files.** ArrrSync publishes the contents of a local folder to an existing server directory over SSH. Preview changes, approve a manual upload, or enable automatic uploads for a validated job. The main window, menu bar, Settings and Captain’s Log share one serial queue.
