@@ -1,0 +1,89 @@
+import Foundation
+
+struct EngineInfo: Equatable, Sendable { var path: String, version: String }
+
+struct Connection: Sendable {
+    var runner: any Running = ProcessRunner()
+    func output(_ command: Command) async throws -> [String] {
+        let lines = Lines()
+        try await runner.run(command, record: lines.append)
+        return lines.values
+    }
+    static func version(_ lines: [String]) throws -> String {
+        guard let line = lines.first, let range = line.range(of: #"^rsync\s+version\s+3\.\d+\.\d+"#, options: .regularExpression) else {
+            throw Problem("A compatible upstream rsync 3.x is required on both computers.")
+        }
+        return String(line[range]).split(separator: " ").last.map(String.init) ?? line
+    }
+    func locate(_ custom: String) async throws -> EngineInfo {
+        let paths = custom.isEmpty ? ["/opt/homebrew/bin/rsync", "/usr/local/bin/rsync", "/usr/bin/rsync"] : [custom]
+        for path in paths where path.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: path) {
+            do {
+                let version = try Self.version(await output(Command(path: path, args: ["--version"])))
+                _ = try await output(Command(path: path, args: ["--protect-args", "--itemize-changes", "--outbuf=L", "--version"]))
+                return EngineInfo(path: path, version: version)
+            } catch is CancellationError { throw CancellationError() } catch { continue }
+        }
+        throw Problem("Install current rsync (brew install rsync), or select a compatible executable in Settings.")
+    }
+    static func shellQuote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    // rsync's -e parser uses doubled matching quotes inside a quoted word.
+    static func transport(_ words: [String]) -> String {
+        words.map { "'" + $0.replacingOccurrences(of: "'", with: "''") + "'" }.joined(separator: " ")
+    }
+    static func socket(_ job: Job) throws -> String? {
+        guard job.agent != .system else { return nil }
+        let input = job.agent == .onePassword ? "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" : job.socket
+        let path = (input as NSString).expandingTildeInPath
+        var s = stat()
+        guard path.hasPrefix("/"), !path.hasControls, stat(path, &s) == 0, s.st_mode & S_IFMT == S_IFSOCK, access(path, W_OK) == 0 else {
+            throw Problem("The selected SSH agent socket is unavailable. Enable the agent in 1Password or choose an accessible socket.")
+        }
+        return path
+    }
+    static func options(_ job: Job) -> [String] {
+        var args = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none", "-oRequestTTY=no", "-oConnectTimeout=12", "-oServerAliveInterval=15", "-oServerAliveCountMax=3","-oPreferredAuthentications=publickey","-oPermitLocalCommand=no"]
+        if job.agent != .system { args.append("-oIdentityAgent=SSH_AUTH_SOCK") }
+        if !job.user.isEmpty { args += ["-l", job.user] }
+        if !job.port.isEmpty { args += ["-p", job.port] }
+        return args
+    }
+    func ssh(_ job: Job, _ args: [String], separator: UInt8 = 10, timeout: TimeInterval = 45) throws -> Command {
+        let socket = try Self.socket(job)
+        return Command(path: "/usr/bin/ssh", args: Self.options(job) + args, environment: socket.map { ["SSH_AUTH_SOCK": $0] } ?? [:], timeout: timeout, separator: separator)
+    }
+    func identity(_ job: Job, engine: EngineInfo) async throws -> EndpointID {
+        try job.check()
+        let effective = try await output(ssh(job, ["-G", job.host])).filter { $0.hasPrefix("hostname ") || $0.hasPrefix("port ") || $0.hasPrefix("user ") }.joined(separator: "\n")
+        // Verify physical path and device/inode on GNU/Linux and Darwin. No remote writes.
+        let script = """
+        set -e
+        export LC_ALL=C
+        p=\(Self.shellQuote(job.destination))
+        cd -P "$p" && test -r . && test -w . && test -x . || exit 71
+        actual=$(pwd -P) && home=$(cd -P "$HOME" && pwd -P) || exit 71
+        test "$actual" = "$p" && test "$actual" != "$home" || exit 72
+        case "$(uname -s)" in
+          Linux) ident=$(stat -c '%d:%i' .) ;;
+          Darwin) ident=$(stat -f '%d:%i' .) ;;
+          *) exit 73 ;;
+        esac
+        printf '%s\\n' "$actual" "$ident"
+        rsync --protect-args --itemize-changes --outbuf=L --version
+        """
+        let reply: [String]
+        do { reply = try await output(ssh(job, [job.host, script])) }
+        catch let error as Problem {
+            switch error.code {
+            case 71: throw Problem("The server directory must exist and allow reading, writing and traversal.", .safety, 71)
+            case 72: throw Problem("Use the physical server directory. Home and symlink aliases are blocked.", .safety, 72)
+            case 73: throw Problem("Directory identity requires a GNU/Linux or macOS server.", .safety, 73)
+            case 127: throw Problem("Install upstream rsync 3.x on the server's SSH command path.", .safety, 127)
+            default: throw error
+            }
+        }
+        guard reply.count >= 3, reply[0] == job.destination, reply[1].range(of: #"\A[0-9]+:[0-9]+\z"#, options: .regularExpression) != nil else { throw Problem("Unexpected server identity response. Check shell startup output.") }
+        let remoteVersion = try Self.version(Array(reply.dropFirst(2)))
+        return EndpointID(canonical: reply[0], identity: reply[1], effectiveHost: effective, engine: engine.path + " " + engine.version + " / " + remoteVersion)
+    }
+}

@@ -1,0 +1,197 @@
+import SwiftUI
+import UserNotifications
+
+struct Request {
+    enum Mode { case preview, approved(Preview), automatic }
+    let job: Job, mode: Mode
+    var automatic: Bool { if case .automatic = mode { return true }; return false }
+}
+@MainActor @Observable final class Coordinator {
+    var data = Library()
+    var ready = false
+    var problem = ""
+    var phase = "Idle"
+    var selection: UUID?
+    var editor: Job?
+    var deleting: Job?
+    var previews: [Preview] = []
+    var batchConfirmation = false
+    var queue: [Request] = []
+    var active: Request?
+    var started: Date?
+    var discovery = ""
+    var engineAvailable = false
+    private let disk: Store
+    private let transfer: Transfer
+    private var work: Task<Void, Never>?
+    private var writing: Task<Void, Error>?
+    var scheduler: Scheduler?
+    private var lastNotification: [UUID: String] = [:]
+    var job: Job? { data.jobs.first { $0.id == selection } }
+    init(disk: Store = Store(directory: URL.applicationSupportDirectory.appending(path: "ArrrSync")), transfer: Transfer = Transfer()) {
+        self.disk = disk
+        self.transfer = transfer
+        Task {
+            do {
+                let disk = self.disk
+                data = try await Task.detached { try disk.load() }.value
+                for index in data.history.indices where data.history[index].end == nil {
+                    data.history[index].end = .now; data.history[index].result = "Interrupted"
+                    data.history[index].detail = "ArrrSync stopped during this operation. Preview again before retrying."
+                    let id = data.history[index].job
+                    if let j = data.jobs.firstIndex(where: { $0.id == id }) { data.jobs[j].enabled = false }
+                }
+                ready = true; selection = data.jobs.first?.id
+                if !data.history.isEmpty { persist() }
+                scheduler = Scheduler(self); scheduler?.reload()
+                await rescan()
+            } catch { problem = "Cannot read the job library. Automation is stopped. \(error.localizedDescription)" }
+        }
+    }
+    func persist() {
+        guard ready else { return }
+        let cutoff = Date.now.addingTimeInterval(-Double(max(1,min(365,data.retention))) * 86400)
+        data.history.removeAll { $0.end.map { $0 < cutoff } ?? false }
+        if data.history.count > 3000 { data.history.removeLast(data.history.count - 3000) }
+        let disk = disk, snapshot = data, previous = writing
+        let next = Task.detached {
+            try await previous?.value
+            try disk.save(snapshot)
+        }
+        writing = next
+        Task { do { try await next.value } catch {
+            ready = false; queue = []; scheduler?.stop(); work?.cancel()
+            problem = "Could not save the library. Automatic uploads stopped. \(error.localizedDescription)"
+        } }
+    }
+    func flush() async throws { try await writing?.value }
+    func rescan() async {
+        let path = data.engine
+        do {
+            let info = try await transfer.connection.locate(path)
+            guard data.engine == path else { return }
+            discovery = info.path + " · " + info.version; engineAvailable = true
+        } catch { if data.engine == path { discovery = error.localizedDescription; engineAvailable = false } }
+    }
+    func test(_ job: Job) async throws -> EndpointID {
+        try job.check()
+        let path = data.engine
+        let engine = try await transfer.connection.locate(path)
+        let identity = try await transfer.connection.identity(job, engine: engine)
+        guard path == data.engine else { throw Problem("Engine settings changed. Test again.") }
+        try unique(identity, for: job.id)
+        return identity
+    }
+    func unique(_ value: EndpointID, for id: UUID) throws {
+        for other in data.jobs where other.id != id {
+            guard let endpoint = other.validation else { continue }
+            if endpoint.server == value.server &&
+                (value.identity == endpoint.identity || value.canonical.hasPrefix(endpoint.canonical + "/") || endpoint.canonical.hasPrefix(value.canonical + "/") || value.canonical == endpoint.canonical) {
+                throw Problem("This destination overlaps the job “\(other.name)”. Choose a separate server directory.")
+            }
+        }
+    }
+    func save(_ job: Job) throws {
+        guard ready, active?.job.id != job.id else { throw Problem("Wait for this operation to finish before editing.") }
+        if let v = job.validation { try unique(v, for: job.id) }
+        queue.removeAll { $0.job.id == job.id }; previews.removeAll { $0.job.id == job.id }
+        if let i = data.jobs.firstIndex(where: { $0.id == job.id }) { data.jobs[i] = job } else { data.jobs.append(job) }
+        selection = job.id; persist(); scheduler?.configure(job)
+    }
+    func remove(_ job: Job) {
+        guard ready, active?.job.id != job.id else { return }
+        queue.removeAll { $0.job.id == job.id }; previews.removeAll { $0.job.id == job.id }
+        data.jobs.removeAll { $0.id == job.id }; data.history.removeAll { $0.job == job.id }
+        scheduler?.remove(job.id); selection = data.jobs.first?.id; persist()
+    }
+    func duplicate(_ job: Job) {
+        var copy = job; copy.id = UUID(); copy.name += " Copy"; copy.validation = nil; copy.enabled = false
+        do { try save(copy) } catch { problem = error.localizedDescription }
+    }
+    func pause() {
+        data.paused.toggle()
+        if data.paused { queue.removeAll { $0.automatic } }
+        persist(); scheduler?.reload()
+    }
+    func setEngine(_ path: String) {
+        guard active == nil, ready, data.engine != path else { return }
+        data.engine = path; queue = []; previews = []
+        for i in data.jobs.indices { data.jobs[i].enabled = false; data.jobs[i].validation = nil }
+        persist(); scheduler?.reload(); Task { await rescan() }
+    }
+    func status(_ job: Job) -> String {
+        if active?.job.id == job.id { return phase }
+        if queue.contains(where: { $0.job.id == job.id }) { return "Queued" }
+        if job.validation == nil { return "Needs validation" }
+        if job.enabled && data.paused { return "Paused" }
+        return data.history.first { $0.job == job.id }?.result ?? "Ready"
+    }
+    func enqueue(_ job: Job, _ mode: Request.Mode = .preview) {
+        let item = Request(job: job, mode: mode)
+        guard ready, data.jobs.contains(job), job.validation != nil else { return }
+        if item.automatic && (!job.enabled || data.paused || job.schedule == .manual) { return }
+        if queue.contains(where: { $0.job.id == job.id && $0.automatic == item.automatic }) { return }
+        queue.append(item); next()
+    }
+    func cancel(_ id: UUID) {
+        queue.removeAll { $0.job.id == id }
+        if active?.job.id == id { work?.cancel() }
+    }
+    func next() {
+        guard active == nil, ready, !queue.isEmpty else { return }
+        let item = queue.removeFirst()
+        active = item; started = .now; phase = "Connecting"
+        work = Task { await execute(item) }
+    }
+    private func execute(_ item: Request) async {
+        var run = Run(job: item.job.id, name: item.job.name, operation: item.automatic ? "Automatic upload" : "Preview")
+        let id = run.id
+        if case .approved = item.mode { run.operation = "Manual upload" }
+        data.history.insert(run, at: 0); persist()
+        var transient = false
+        let update: @Sendable (String) -> Void = { [weak self] value in Task { @MainActor in
+            if self?.data.history.first?.id == id && self?.active != nil { self?.phase = value }
+        } }
+        do {
+            try await flush()
+            let plan = try await transfer.preview(item.job, path: data.engine, progress: update)
+            try Task.checkCancellation()
+            var upload = false
+            switch item.mode {
+            case .preview: previews.append(plan)
+            case .automatic: upload = true
+            case .approved(let old):
+                if old.job == plan.job && old.fingerprint == plan.fingerprint { upload = true }
+                else { previews.append(plan); run.detail = "The plan changed. Review the refreshed preview and approve again." }
+            }
+            run.count = plan.count
+            if upload && plan.count > 0 {
+                run.count = try await transfer.upload(plan, path: data.engine, progress: update)
+                run.result = "Success"
+                lastNotification[item.job.id] = nil
+            } else { run.result = plan.count == 0 ? "No changes" : "Preview ready" }
+            if plan.skipped > 0 { run.detail += " Skipped \(plan.skipped) non-regular entries."; if upload { run.result = "Warning" } }
+            run.exit = 0
+        } catch is CancellationError {
+            run.result = "Canceled"; run.detail = "An interrupted upload may have completed some files. Preview before retrying."
+        } catch {
+            let error = error as? Problem ?? Problem(error.localizedDescription)
+            run.result = error.kind == .partial ? "Warning" : (error.kind == .safety ? "Attention" : "Failed")
+            run.detail = error.message; run.exit = error.code; transient = error.kind == .network
+            if !transient, let i = data.jobs.firstIndex(where: { $0.id == item.job.id }) {
+                data.jobs[i].enabled = false
+                if error.kind == .safety { data.jobs[i].validation = nil }
+                queue.removeAll { $0.job.id == item.job.id }; scheduler?.remove(item.job.id)
+            }
+            if data.notifications && lastNotification[item.job.id] != error.message {
+                lastNotification[item.job.id] = error.message
+                let content = UNMutableNotificationContent(); content.title = item.job.name + " · " + run.result; content.body = error.message
+                try? await UNUserNotificationCenter.current().add(.init(identifier: item.job.id.uuidString, content: content, trigger: nil))
+            }
+        }
+        run.end = .now
+        if let i = data.history.firstIndex(where: { $0.id == run.id }) { data.history[i] = run }
+        active = nil; phase = "Idle"; started = nil; work = nil; persist()
+        scheduler?.finished(item, transient: transient); next()
+    }
+}

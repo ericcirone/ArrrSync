@@ -1,0 +1,50 @@
+import SwiftUI
+import ServiceManagement
+import UserNotifications
+
+struct Preferences: View {
+    @Bindable var model: Coordinator
+    @State private var login = SMAppService.mainApp.status
+    @State private var message = ""
+    @State private var clear = false
+    var body: some View {
+        Form {
+            Section("General") {
+                Toggle("Launch at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: { on in
+                    Task { do { if on { try SMAppService.mainApp.register() } else { try await SMAppService.mainApp.unregister() } }
+                        catch { message = error.localizedDescription }; login = SMAppService.mainApp.status }
+                }))
+                if login == .requiresApproval { Button("Approve in Login Items…") { SMAppService.openSystemSettingsLoginItems() } }
+                Toggle("Notify on upload failures", isOn: Binding(get: { model.data.notifications }, set: { on in
+                    Task { do { model.data.notifications = on ? try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) : false
+                        if on && !model.data.notifications { message = "Enable notifications for ArrrSync in System Settings." }; model.persist()
+                    } catch { message = error.localizedDescription } }
+                }))
+                Stepper("Keep activity for \(model.data.retention) days", value: $model.data.retention, in: 1...365).onChange(of: model.data.retention) { model.persist() }
+                Button("Clear Activity History…") { clear = true }.disabled(model.active != nil || model.data.history.isEmpty)
+            }
+            Section("rsync engine") {
+                Text(model.discovery.isEmpty ? "Checking installed engines…" : model.discovery).textSelection(.enabled)
+                HStack {
+                    Button("Select Executable…") {
+                        let panel = NSOpenPanel(); panel.canChooseDirectories = false
+                        if panel.runModal() == .OK, let url = panel.url { model.setEngine(url.path) }
+                    }
+                    Button("Use Automatic Discovery") { model.setEngine("") }.disabled(model.data.engine.isEmpty)
+                    Button("Rescan") { Task { await model.rescan() } }
+                }.disabled(model.active != nil)
+                Text("Changing the executable requires testing each job again.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("SSH") {
+                Picker("Agent for new jobs", selection: $model.data.defaultAgent) { ForEach(Agent.allCases, id: \.self) { Text($0.rawValue) } }
+                    .onChange(of: model.data.defaultAgent) { model.persist() }
+                Text("Enable the SSH agent in 1Password’s Developer settings. Choose 1Password in the job, or use an IdentityAgent entry in your SSH config. Verify the server fingerprint before enrolling a new host in Terminal.").foregroundStyle(.secondary)
+            }
+            if !message.isEmpty { Text(message).textSelection(.enabled) }
+        }.formStyle(.grouped).frame(width: 530, height: 570).disabled(!model.ready)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login = SMAppService.mainApp.status }
+        .confirmationDialog("Clear all activity history?", isPresented: $clear) {
+            Button("Clear History", role: .destructive) { model.data.history.removeAll(); model.persist() }
+        }
+    }
+}

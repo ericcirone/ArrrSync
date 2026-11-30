@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "jobs": [
+    {
+      "id": "8812c5df-1d8b-4da9-a4e7-98c596974ded",
+      "name": "Example Website",
+      "localRoot": "/Users/example/Projects/website/dist",
+      "remote": {
+        "host": "web.example.com",
+        "username": "deploy",
+        "port": 22,
+        "path": "/srv/example-website",
+        "agent": "onePassword"
+      },
+      "options": {
+        "preservePermissions": false,
+        "compression": false,
+        "checksum": false,
+        "exclusions": [".DS_Store", ".git/", "node_modules/"]
+      },
+      "automation": {"mode": "manual", "enabled": false, "intervalMinutes": 15},
+      "validation": {"state": "unverified"}
+    }
+  ]
+}
