@@ -32,6 +32,10 @@ struct JobEditor: View {
                     if job.agent == .onePassword {
                         Text("Enable Use the SSH Agent in 1Password’s Developer settings. When testing, allow ArrrSync to access data from other apps if macOS asks, then approve the SSH request in 1Password.")
                             .foregroundStyle(.secondary)
+                        if job.schedule != .manual {
+                            Text("1Password asks again after it locks. Automatic uploads then wait, and ArrrSync sends a notification with Upload Now if notifications are on. For fewer prompts, adjust 1Password’s auto-lock and SSH key approval settings.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     if job.agent == .custom { TextField("Agent socket path", text: $job.socket) }
                     TextField("Absolute server directory", text: $job.destination)

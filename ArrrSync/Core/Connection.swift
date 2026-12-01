@@ -101,9 +101,26 @@ struct Connection: Sendable {
             throw Problem(job.agent == .onePassword
                 ? "The 1Password SSH agent has no keys available. Unlock 1Password and check that your SSH key is in a vault the agent uses (Settings → Developer → SSH Agent), then test again."
                 : "The SSH agent has no keys. Add your key to the agent, then test again.")
+        } catch let error as Problem where error.timedOut {
+            // A locked 1Password holds the request until someone unlocks it.
+            throw Problem.agentApproval
         } catch let error as Problem where error.code == 2 {
             throw Problem("ArrrSync couldn’t connect to the \(name). Make sure it’s running and unlocked. If macOS asks to let ArrrSync access data from other apps, click Allow. If you denied access earlier, turn on ArrrSync in Privacy & Security → Full Disk Access.", recovery: .privacySettings)
         }
+    }
+    /// After a command times out, tell a stalled SSH agent from a network problem: connect again without the agent.
+    /// If the server is reachable and its host key checks out, the earlier connection was most likely waiting for
+    /// the agent, for example 1Password waiting for the user to unlock it or approve the request.
+    func agentStalled(_ job: Job) async -> Bool {
+        let refused = Lines()
+        // ssh uses the first value it sees for each option, so these overrides precede the job options.
+        // Authentication is expected to fail; BatchMode keeps password authentication from prompting.
+        let probe = ["-oIdentityAgent=none", "-oIdentitiesOnly=yes", "-oPreferredAuthentications=password", "-oKbdInteractiveAuthentication=no"]
+        var command = Command(path: "/usr/bin/ssh", args: probe + Self.options(job) + [job.host, "true"], timeout: 20, strictDiagnostics: false)
+        // Only checked for one known phrase, never stored or shown.
+        command.diagnostics = { line in if line.lowercased().contains("permission denied (") { try? refused.append(Data("denied".utf8)) } }
+        do { try await runner.run(command, record: { _ in }); return true }
+        catch { return !refused.values.isEmpty }
     }
     /// Host keys the user trusted from ArrrSync.
     static let trustedHostsFile = URL.applicationSupportDirectory.appending(path: "ArrrSync/known_hosts").path

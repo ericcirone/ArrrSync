@@ -25,6 +25,8 @@ struct Preferences: View {
                         if on && !model.data.notifications { message = "Enable notifications for ArrrSync in System Settings." }; model.persist()
                     } catch { message = error.localizedDescription } }
                 }))
+                Text("ArrrSync also notifies you when an automatic upload waits for 1Password or another SSH agent to be approved.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Stepper("Keep activity for \(model.data.retention) days", value: $model.data.retention, in: 1...365).onChange(of: model.data.retention) { model.persist() }
                 Button("Clear Activity History…") { clear = true }.disabled(model.active != nil || model.data.history.isEmpty)
             }

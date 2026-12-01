@@ -68,7 +68,10 @@ struct ProcessRunner: Running {
         while true {
             let now = ProcessInfo.processInfo.systemUptime
             if Task.isCancelled { failure = CancellationError() }
-            if command.timeout > 0 && now - start > command.timeout && failure == nil { failure = Problem("Connection timed out. Check the network and try again.", .network) }
+            if command.timeout > 0 && now - start > command.timeout && failure == nil {
+                var timeout = Problem("Connection timed out. Check the network and try again.", .network); timeout.timedOut = true
+                failure = timeout
+            }
             if failure != nil {
                 if stopping == nil { stopping = now; kill(-pid, SIGTERM) }
                 else if now - stopping! > 1 { kill(-pid, SIGKILL) }
@@ -126,7 +129,13 @@ struct ProcessRunner: Running {
         if text.contains("could not resolve hostname") {
             return Problem("Couldn’t find the server. Check the host name or SSH alias.", .network, code)
         }
-        if text.contains("permission denied (") || text.contains("agent refused") {
+        // OpenSSH: "sign_and_send_pubkey: signing failed for ED25519 "key" from agent: agent refused operation".
+        // The agent (for example a locked 1Password) declined, not the server, so the job itself is still sound.
+        if text.contains("agent refused") || text.contains("signing failed") || text.contains("communication with agent failed") {
+            var problem = Problem.agentApproval; problem.code = code
+            return problem
+        }
+        if text.contains("permission denied (") {
             return Problem("SSH authentication failed. Check your SSH alias, unlock the agent and approve its request.", .safety, code)
         }
         if [23,24].contains(code) { return Problem("Partial transfer. Some files could not be read or changed during scanning. Preview again.", .partial, code) }

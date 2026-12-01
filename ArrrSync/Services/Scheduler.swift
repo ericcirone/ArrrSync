@@ -47,7 +47,7 @@ private final class FolderWatch {
         firstDirty[id] = nil; attempts[id] = nil
     }
     private func allowed(_ job: Job) -> Bool {
-        model.ready && job.enabled && job.validation != nil && !model.data.paused && model.data.jobs.contains(job)
+        model.ready && job.enabled && job.validation != nil && !model.data.paused && !model.held.contains(job.id) && model.data.jobs.contains(job)
     }
     func configure(_ job: Job) {
         remove(job.id)

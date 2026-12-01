@@ -1,10 +1,14 @@
 import XCTest
 
 private actor RecordedRunner: Running {
-    var version = 1, uploads = 0
+    var version = 1, uploads = 0, refusing = false
     func change() { version += 1 }
+    func refuse(_ value: Bool) { refusing = value }
     func run(_ cmd: Command, record: @escaping RecordSink) async throws {
         try await Task.sleep(for: .milliseconds(8))
+        if refusing && cmd.path == "/usr/bin/ssh" && !cmd.args.contains("-G") {
+            throw ProcessRunner.classify(255, "sign_and_send_pubkey: signing failed for ED25519 \"Deploy\" from agent: agent refused operation")
+        }
         let lines: [String]
         if cmd.args.contains("--version") { lines = ["rsync  version 3.4.1  protocol version 32"] }
         else if cmd.args.contains("-G") { lines = ["user tester", "hostname test.invalid", "port 22"] }
@@ -90,6 +94,34 @@ private actor RecordedRunner: Running {
         try await waitUntil { model.active == nil && model.data.history.count == 2 }
         model.pause(); try await model.flush()
     }
+    func testLockedAgentHoldsAutomationUntilApproved() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runner = RecordedRunner(), notices = Notices()
+        let store = Store(directory: root.appending(path: "store"))
+        var library = Library(); library.engine = "/usr/bin/true"; try store.save(library)
+        let model = Coordinator(disk: store, transfer: Transfer(connection: Connection(runner: runner)), notify: { await notices.add($0) })
+        try await waitUntil { model.ready }
+        let path = try FolderID.physicalPath(root.path)
+        var job = Job(name: "Held", source: path, folder: try FolderID.read(path), host: "fixture", destination: "/srv/fixture", schedule: .interval, enabled: true)
+        job.validation = try await model.test(job)
+        await runner.refuse(true)
+        try model.save(job)
+        try await waitUntil { model.active == nil && model.data.history.first?.result == "Attention" }
+        XCTAssertTrue(model.held.contains(job.id))
+        XCTAssertEqual(model.data.jobs.first?.enabled, true)
+        XCTAssertNotNil(model.data.jobs.first?.validation)
+        let sent = await notices.values
+        XCTAssertEqual(sent.map(\.approval), [true])
+        model.enqueue(job, .automatic)
+        XCTAssertNil(model.active); XCTAssertTrue(model.queue.isEmpty)
+        await runner.refuse(false)
+        model.resume(job.id)
+        XCTAssertFalse(model.held.contains(job.id))
+        try await waitUntil { model.active == nil && model.data.history.first?.result == "Success" }
+        model.pause(); try await model.flush()
+    }
     func testRecoveryDisablesInterruptedJob() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -104,4 +136,9 @@ private actor RecordedRunner: Running {
         XCTAssertEqual(model.data.jobs.first?.enabled,false)
         try await model.flush()
     }
+}
+
+private actor Notices {
+    var values: [Notice] = []
+    func add(_ notice: Notice) { values.append(notice) }
 }

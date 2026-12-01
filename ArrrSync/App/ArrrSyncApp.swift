@@ -1,12 +1,38 @@
 import SwiftUI
+import UserNotifications
 
-@MainActor final class Delegate: NSObject, NSApplicationDelegate {
+@MainActor final class Delegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     /// UserDefaults key: run without a Dock icon, from the menu bar only.
     static let menuBarOnlyKey = "menuBarOnly"
     static var menuBarOnly: Bool { UserDefaults.standard.bool(forKey: menuBarOnlyKey) }
     weak var model: Coordinator?
     /// Opens the main window. Set by the menu bar item, which exists even when no window does.
     var openMain: (() -> Void)?
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Set before launch finishes so a notification that launched ArrrSync still reaches the delegate.
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([UNNotificationCategory(identifier: Coordinator.approvalCategory,
+            actions: [UNNotificationAction(identifier: Coordinator.uploadAction, title: "Upload Now")], intentIdentifiers: [])])
+    }
+    /// Show ArrrSync's notifications even while it's the active app.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let action = response.actionIdentifier
+        guard let job = (response.notification.request.content.userInfo["job"] as? String).flatMap(UUID.init) else { return }
+        await MainActor.run { respond(action, job: job) }
+    }
+    /// Upload Now resumes the held job and runs it, so the agent's prompt appears while the user is there.
+    /// Clicking the notification itself opens the job.
+    private func respond(_ action: String, job: UUID) {
+        guard let model else { openMain?(); return }
+        if action == Coordinator.uploadAction { model.resume(job); return }
+        guard action == UNNotificationDefaultActionIdentifier else { return }
+        if model.data.jobs.contains(where: { $0.id == job }) { model.selection = job }
+        openMain?(); NSApp.activate(ignoringOtherApps: true)
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.applyDockPolicy()
         if !Self.menuBarOnly { NSApp.activate(ignoringOtherApps: true) }

@@ -101,7 +101,19 @@ struct Transfer: Sendable {
         let socket = try Connection.socket(job)
         return Command(path: engine.path, args: args, environment: socket.map { ["SSH_AUTH_SOCK": $0] } ?? [:], timeout: 0, progressRecords: !dry)
     }
+    /// Report a time-out caused by a stalled SSH agent as an approval problem rather than a network one.
+    private func diagnosed<T>(_ job: Job, log: LogBuffer?, _ body: () async throws -> T) async throws -> T {
+        do { return try await body() }
+        catch let error as Problem where error.timedOut {
+            log?.add(.status, "Timed out. Checking whether the server is reachable without the SSH agent")
+            if await connection.agentStalled(job) { throw Problem.agentApproval }
+            throw error
+        }
+    }
     func preview(_ job: Job, path: String, log: LogBuffer? = nil, progress: @escaping @Sendable (String) -> Void) async throws -> Preview {
+        try await diagnosed(job, log: log) { try await dryRun(job, path: path, log: log, progress: progress) }
+    }
+    private func dryRun(_ job: Job, path: String, log: LogBuffer?, progress: @escaping @Sendable (String) -> Void) async throws -> Preview {
         log?.add(.status, "Checking the server folder and rsync on " + job.address)
         let engine = try await verified(job, path: path)
         progress("Scanning folders")
@@ -164,7 +176,7 @@ struct Transfer: Sendable {
     /// Call only with the fresh dry run produced by the serial coordinator.
     func upload(_ plan: Preview, path: String, log: LogBuffer? = nil, progress: @escaping @Sendable (String) -> Void) async throws -> Int {
         log?.add(.status, "Checking the server folder again before uploading")
-        let engine = try await verified(plan.job, path: path)
+        let engine = try await diagnosed(plan.job, log: log) { try await verified(plan.job, path: path) }
         let scan = Scan(links: plan.job.symlinks == .links)
         progress("Uploading")
         log?.add(.status, "Uploading \(plan.count) changes")

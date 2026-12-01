@@ -52,6 +52,9 @@ final class EngineIntegrationTests: XCTestCase {
             let key = try await connection.scanHostKey(job)
             XCTAssertFalse(key.entries.isEmpty)
             XCTAssertTrue(key.fingerprints.allSatisfy { $0.contains("SHA256:") })
+            // Without the agent the server is still reached and refuses authentication, which marks a stalled agent.
+            let stalled = await connection.agentStalled(job)
+            XCTAssertTrue(stalled)
         }
         job.validation = try await connection.identity(job, engine: engine)
         let filename = "-sail '雪'\n\t|.txt"

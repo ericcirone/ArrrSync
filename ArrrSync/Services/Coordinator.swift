@@ -6,6 +6,10 @@ struct Request {
     let job: Job, mode: Mode
     var automatic: Bool { if case .automatic = mode { return true }; return false }
 }
+/// A macOS notification. `approval` adds an Upload Now button that retries the job while the user is present.
+struct Notice: Sendable, Equatable {
+    var job: UUID, title: String, body: String, approval = false
+}
 @MainActor @Observable final class Coordinator {
     var data = Library()
     var ready = false
@@ -29,10 +33,16 @@ struct Request {
     private var writing: Task<Void, Error>?
     var scheduler: Scheduler?
     private var lastNotification: [UUID: String] = [:]
+    private let notify: @Sendable (Notice) async -> Void
+    /// Jobs whose automatic uploads wait until the user approves the SSH agent. Kept in memory only:
+    /// after a relaunch, automation tries again and asks again if the agent still needs approval.
+    var held: Set<UUID> = []
     var job: Job? { data.jobs.first { $0.id == selection } }
-    init(disk: Store = Store(directory: URL.applicationSupportDirectory.appending(path: "ArrrSync")), transfer: Transfer = Transfer()) {
+    init(disk: Store = Store(directory: URL.applicationSupportDirectory.appending(path: "ArrrSync")), transfer: Transfer = Transfer(),
+         notify: @escaping @Sendable (Notice) async -> Void = Coordinator.post) {
         self.disk = disk
         self.transfer = transfer
+        self.notify = notify
         Task {
             do {
                 let disk = self.disk
@@ -100,14 +110,14 @@ struct Request {
     func save(_ job: Job) throws {
         guard ready, active?.job.id != job.id else { throw Problem("Wait for this operation to finish before editing.") }
         if let v = job.validation { try unique(v, for: job.id) }
-        queue.removeAll { $0.job.id == job.id }; previews.removeAll { $0.job.id == job.id }
+        queue.removeAll { $0.job.id == job.id }; previews.removeAll { $0.job.id == job.id }; held.remove(job.id)
         if let i = data.jobs.firstIndex(where: { $0.id == job.id }) { data.jobs[i] = job } else { data.jobs.append(job) }
         selection = job.id; persist(); scheduler?.configure(job)
     }
     func remove(_ job: Job) {
         guard ready, active?.job.id != job.id else { return }
         queue.removeAll { $0.job.id == job.id }; previews.removeAll { $0.job.id == job.id }
-        data.jobs.removeAll { $0.id == job.id }; data.history.removeAll { $0.job == job.id }
+        data.jobs.removeAll { $0.id == job.id }; data.history.removeAll { $0.job == job.id }; held.remove(job.id)
         scheduler?.remove(job.id); selection = data.jobs.first?.id; persist()
     }
     func duplicate(_ job: Job) {
@@ -135,9 +145,14 @@ struct Request {
     func enqueue(_ job: Job, _ mode: Request.Mode = .preview) {
         let item = Request(job: job, mode: mode)
         guard ready, data.jobs.contains(job), job.validation != nil else { return }
-        if item.automatic && (!job.enabled || data.paused || job.schedule == .manual) { return }
+        if item.automatic && (!job.enabled || data.paused || job.schedule == .manual || held.contains(job.id)) { return }
         if queue.contains(where: { $0.job.id == job.id && $0.automatic == item.automatic }) { return }
         queue.append(item); next()
+    }
+    /// Upload Now from the approval notification: resume automation and run it while the user is there to approve.
+    func resume(_ id: UUID) {
+        guard held.remove(id) != nil, let job = data.jobs.first(where: { $0.id == id }) else { return }
+        scheduler?.configure(job); enqueue(job, .automatic)
     }
     func cancel(_ id: UUID) {
         queue.removeAll { $0.job.id == id }
@@ -159,7 +174,7 @@ struct Request {
         let drain = Task { @MainActor in
             while !Task.isCancelled { live.append(buffer.drain()); try? await Task.sleep(for: .milliseconds(250)) }
         }
-        var transient = false
+        var transient = false, approval = false
         let update: @Sendable (String) -> Void = { [weak self] value in Task { @MainActor in
             if self?.data.history.first?.id == id && self?.active != nil { self?.phase = value }
         } }
@@ -187,17 +202,27 @@ struct Request {
             run.result = "Canceled"; run.detail = "An interrupted upload may have completed some files. Preview before retrying."
         } catch {
             let error = error as? Problem ?? Problem(error.localizedDescription)
-            run.result = error.kind == .partial ? "Warning" : (error.kind == .safety ? "Attention" : "Failed")
-            run.detail = error.message; run.exit = error.code; transient = error.kind == .network
-            if !transient, let i = data.jobs.firstIndex(where: { $0.id == item.job.id }) {
+            run.result = error.kind == .partial ? "Warning" : ([.safety, .approval].contains(error.kind) ? "Attention" : "Failed")
+            run.detail = error.message; run.exit = error.code; transient = error.kind == .network; approval = error.kind == .approval
+            if approval {
+                // The job and its server checks are still valid. Hold its automation, without retries that would
+                // prompt again, until the user approves from the notification or runs the job themselves.
+                held.insert(item.job.id); scheduler?.remove(item.job.id)
+                queue.removeAll { $0.job.id == item.job.id && $0.automatic }
+            } else if !transient, let i = data.jobs.firstIndex(where: { $0.id == item.job.id }) {
                 data.jobs[i].enabled = false
                 if error.kind == .safety { data.jobs[i].validation = nil }
                 queue.removeAll { $0.job.id == item.job.id }; scheduler?.remove(item.job.id)
             }
-            if data.notifications && lastNotification[item.job.id] != error.message {
+            if approval && item.automatic {
+                // Sent whenever macOS allows ArrrSync's notifications: it asks for the user, not just reports.
                 lastNotification[item.job.id] = error.message
-                let content = UNMutableNotificationContent(); content.title = item.job.name + " · " + run.result; content.body = error.message
-                try? await UNUserNotificationCenter.current().add(.init(identifier: item.job.id.uuidString, content: content, trigger: nil))
+                let agent = item.job.agent == .onePassword ? "1Password" : "your SSH agent"
+                await notify(Notice(job: item.job.id, title: "“\(item.job.name)” needs your approval",
+                                   body: "Automatic uploads for this job are on hold. Choose Upload Now, then unlock and approve the request in \(agent).", approval: true))
+            } else if data.notifications && lastNotification[item.job.id] != error.message {
+                lastNotification[item.job.id] = error.message
+                await notify(Notice(job: item.job.id, title: item.job.name + " · " + run.result, body: error.message))
             }
         }
         run.end = .now
@@ -205,6 +230,19 @@ struct Request {
         drain.cancel(); live.append(buffer.drain()); live.result = run.result; live.finished = run.end
         if let i = data.history.firstIndex(where: { $0.id == run.id }) { data.history[i] = run }
         active = nil; phase = "Idle"; started = nil; work = nil; persist()
-        scheduler?.finished(item, transient: transient); next()
+        // Any run that got past the agent shows it's approved again, so held automation resumes.
+        let released = !approval && held.remove(item.job.id) != nil
+        scheduler?.finished(item, transient: transient)
+        if released, !item.automatic, let job = data.jobs.first(where: { $0.id == item.job.id }) { scheduler?.configure(job) }
+        next()
+    }
+    nonisolated static let approvalCategory = "agent-approval", uploadAction = "upload-now"
+    /// Post through macOS. Fails silently when the user hasn't allowed notifications.
+    nonisolated static func post(_ notice: Notice) async {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title; content.body = notice.body
+        content.userInfo = ["job": notice.job.uuidString]
+        if notice.approval { content.categoryIdentifier = approvalCategory }
+        try? await UNUserNotificationCenter.current().add(.init(identifier: notice.job.uuidString, content: content, trigger: nil))
     }
 }

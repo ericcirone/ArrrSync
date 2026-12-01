@@ -9,16 +9,21 @@ enum Recovery: Sendable, Equatable {
 }
 
 struct Problem: LocalizedError, Sendable {
-    enum Kind: Sendable { case safety, network, partial, failure }
+    /// `approval`: the SSH agent is locked or didn't approve a signature (1Password asks again after it locks).
+    /// It needs the user, but the job and its server checks are still valid.
+    enum Kind: Sendable { case safety, network, partial, failure, approval }
     var message: String
     var kind: Kind = .safety
     var code: Int32? = nil
     /// A step the user can take from the UI to resolve the problem.
     var recovery: Recovery? = nil
+    /// Set when ArrrSync stopped a command that ran past its time limit.
+    var timedOut = false
     init(_ message: String, _ kind: Kind = .safety, _ code: Int32? = nil, recovery: Recovery? = nil) {
         self.message = message; self.kind = kind; self.code = code; self.recovery = recovery
     }
     var errorDescription: String? { message }
+    static let agentApproval = Problem("The SSH agent is locked or didn’t approve ArrrSync’s request. Unlock 1Password (or your agent), approve the request, then upload again.", .approval)
 }
 
 enum Agent: String, Codable, CaseIterable { case system = "SSH configuration", onePassword = "1Password", custom = "Custom socket" }
