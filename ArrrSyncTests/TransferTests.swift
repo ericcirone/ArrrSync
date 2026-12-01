@@ -28,4 +28,15 @@ final class TransferTests: XCTestCase {
         XCTAssertTrue(args.contains("--exclude=._*") && args.contains("--exclude=~$*"))
         XCTAssertFalse(args.contains { $0.hasPrefix("--exclude=#") })
     }
+    func testProgressRecords() {
+        func bytes(_ line: String) -> Int64? { Transfer.progressBytes(Data(line.utf8)) }
+        XCTAssertEqual(bytes("        524,289,092 100%  651.85MB/s    0:00:00 (xfr#302, to-chk=0/305)"), 524_289_092)
+        XCTAssertEqual(bytes("     524.289.092  59%  783,65MB/s    0:00:01"), 524_289_092) // de_DE grouping
+        XCTAssertEqual(bytes("     524\u{202F}289\u{202F}092  59%  783,65MB/s  0:00:01"), 524_289_092)
+        XCTAssertEqual(bytes("             32,768   0%    0.00kB/s    0:00:00  "), 32_768)
+        XCTAssertEqual(bytes("              0   0%    0.00kB/s    0:00:00 (xfr#0, ir-chk=1000/1000)"), 0)
+        XCTAssertNil(bytes("   unexpected text"))
+        XCTAssertNil(bytes(" 12 abc%"))
+        XCTAssertNil(bytes("      "))
+    }
 }

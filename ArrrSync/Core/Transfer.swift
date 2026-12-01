@@ -107,6 +107,19 @@ struct Transfer: Sendable {
         }
         return Preview(job: job, rows: scan.rows, fingerprint: Data(hash.finalize()))
     }
+    /// Bytes processed from an rsync --info=progress2 record such as "  1,234,567  45%  1.2MB/s  0:00:01".
+    /// rsync groups digits with "," or "." depending on locale, so any of the usual separators is accepted.
+    static func progressBytes(_ data: Data) -> Int64? {
+        let line = String(decoding: data, as: UTF8.self)
+        guard let percent = line.firstIndex(of: "%") else { return nil }
+        let head = line[..<percent].trimmingCharacters(in: .whitespaces)
+        guard let gap = head.lastIndex(of: " ") else { return nil }
+        let number = head[..<gap].trimmingCharacters(in: .whitespaces), ratio = head[head.index(after: gap)...]
+        let digit: (Character) -> Bool = { $0.isASCII && $0.isNumber }
+        guard !ratio.isEmpty, ratio.allSatisfy(digit), let first = number.first, digit(first),
+              number.allSatisfy({ digit($0) || ",.' \u{A0}\u{202F}".contains($0) }) else { return nil }
+        return Int64(number.filter(digit))
+    }
     /// Call only with the fresh dry run produced by the serial coordinator.
     func upload(_ plan: Preview, path: String, progress: @escaping @Sendable (String) -> Void) async throws -> Int {
         let engine = try await verified(plan.job, path: path)
@@ -114,9 +127,9 @@ struct Transfer: Sendable {
         progress("Uploading")
         try await connection.runner.run(command(plan.job, engine: engine, dry: false)) { data in
             if data.first == 32 || data.first.map({ (48...57).contains($0) }) == true {
-                let fields = String(decoding: data, as: UTF8.self).split(separator: " ")
-                guard fields.count >= 4, fields[1].hasSuffix("%"),
-                      let bytes = Int64(fields[0].replacingOccurrences(of: ",", with: "")) else { throw Problem("Unexpected transfer progress record.", .partial) }
+                // Progress only feeds the status text. An unreadable record must not stop a transfer;
+                // rsync's exit status and itemized lines decide the outcome.
+                guard let bytes = Self.progressBytes(data) else { return }
                 if scan.lastUpdate.duration(to: .now) >= .milliseconds(180) {
                     let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
                     progress("Uploading · " + scan.currentFile + " · " + size + " processed")
