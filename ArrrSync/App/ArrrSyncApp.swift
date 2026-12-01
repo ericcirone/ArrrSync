@@ -1,8 +1,37 @@
 import SwiftUI
 
 @MainActor final class Delegate: NSObject, NSApplicationDelegate {
+    /// UserDefaults key: run without a Dock icon, from the menu bar only.
+    static let menuBarOnlyKey = "menuBarOnly"
+    static var menuBarOnly: Bool { UserDefaults.standard.bool(forKey: menuBarOnlyKey) }
     weak var model: Coordinator?
-    func applicationDidFinishLaunching(_ notification: Notification) { NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true) }
+    /// Opens the main window. Set by the menu bar item, which exists even when no window does.
+    var openMain: (() -> Void)?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.applyDockPolicy()
+        if !Self.menuBarOnly { NSApp.activate(ignoringOtherApps: true) }
+        // SwiftUI turns the app back into a regular Dock app when it shows a window, so reapply the setting.
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Self.applyDockPolicy() }
+        }
+    }
+    /// Show or hide the Dock icon (and the app switcher entry) to match the setting.
+    static func applyDockPolicy() {
+        let policy: NSApplication.ActivationPolicy = menuBarOnly ? .accessory : .regular
+        guard NSApp.activationPolicy() != policy else { return }
+        NSApp.setActivationPolicy(policy)
+        // Leaving the Dock can send the app to the background; keep the window the user just opened in front.
+        if policy == .accessory && NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }) {
+            DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
+        }
+    }
+    /// Opening ArrrSync again from Finder or the Dock while it runs shows the main window,
+    /// which matters when the menu bar icon is hidden behind the notch or other items.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { openMain?() }
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
@@ -25,10 +54,13 @@ import SwiftUI
 @main struct ArrrSyncApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     @State private var model = Coordinator()
+    @AppStorage(Delegate.menuBarOnlyKey) private var menuBarOnly = false
     var body: some Scene {
         Window("ArrrSync", id: "main") {
             MainWindow(model: model).onAppear { delegate.model = model }
         }.defaultSize(width: 960, height: 640)
+        // In menu bar only mode ArrrSync starts with just its menu bar icon.
+        .defaultLaunchBehavior(menuBarOnly ? .suppressed : .presented)
         .commands { CommandGroup(replacing: .appInfo) { Button("About ArrrSync") {
             NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: "Ship your files.")])
         } } }
@@ -38,8 +70,19 @@ import SwiftUI
         MenuBarExtra {
             MenuContent(model: model)
         } label: {
-            let attention = model.data.history.first?.result == "Attention" || model.data.history.first?.result == "Failed" || !model.problem.isEmpty
-            Label("ArrrSync · " + (model.active != nil ? model.phase : model.data.paused ? "Paused" : attention ? "Attention" : "Idle"), systemImage: model.active != nil ? "arrow.triangle.2.circlepath" : model.data.paused ? "pause.circle" : attention ? "exclamationmark.triangle" : "sailboat")
+            MenuBarLabel(model: model, delegate: delegate)
+        }
+    }
+}
+private struct MenuBarLabel: View {
+    let model: Coordinator, delegate: Delegate
+    @Environment(\.openWindow) private var open
+    var body: some View {
+        let attention = model.data.history.first?.result == "Attention" || model.data.history.first?.result == "Failed" || !model.problem.isEmpty
+        Label("ArrrSync · " + (model.active != nil ? model.phase : model.data.paused ? "Paused" : attention ? "Attention" : "Idle"), systemImage: model.active != nil ? "arrow.triangle.2.circlepath" : model.data.paused ? "pause.circle" : attention ? "exclamationmark.triangle" : "sailboat")
+        .onAppear {
+            delegate.model = model
+            delegate.openMain = { open(id: "main") }
         }
     }
 }
@@ -61,7 +104,7 @@ private struct MenuContent: View {
         Button("Upload All (Copy Mode)…") { show("main"); model.batchConfirmation = true }.disabled(!model.data.jobs.contains { $0.validation != nil })
         Button(model.data.paused ? "Resume Automatic Uploads" : "Pause Automatic Uploads") { model.pause() }.disabled(!model.ready)
         Divider()
-        Button("Open ArrrSync") { show("main") }; Button("Activity…") { show("activity") }
+        Button("Show Main Window") { show("main") }; Button("Activity…") { show("activity") }
         Button(model.active != nil ? "View Live Log…" : "View Last Log…") { show("log") }.disabled(model.log == nil)
         Button("Settings…") { settings(); NSApp.activate(ignoringOtherApps: true) }
         Divider(); Button("Quit ArrrSync") { NSApp.terminate(nil) }

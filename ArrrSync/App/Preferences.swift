@@ -7,6 +7,7 @@ struct Preferences: View {
     @State private var login = SMAppService.mainApp.status
     @State private var message = ""
     @State private var clear = false
+    @AppStorage(Delegate.menuBarOnlyKey) private var menuBarOnly = false
     var body: some View {
         Form {
             Section("General") {
@@ -15,6 +16,10 @@ struct Preferences: View {
                         catch { message = error.localizedDescription }; login = SMAppService.mainApp.status }
                 }))
                 if login == .requiresApproval { Button("Approve in Login Items…") { SMAppService.openSystemSettingsLoginItems() } }
+                Toggle("Show in menu bar only", isOn: $menuBarOnly)
+                    .onChange(of: menuBarOnly) { Delegate.applyDockPolicy() }
+                Text("Hides ArrrSync from the Dock and the app switcher. ArrrSync starts with only its menu bar icon; choose Show Main Window there to open it.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Notify on upload failures", isOn: Binding(get: { model.data.notifications }, set: { on in
                     Task { do { model.data.notifications = on ? try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) : false
                         if on && !model.data.notifications { message = "Enable notifications for ArrrSync in System Settings." }; model.persist()
