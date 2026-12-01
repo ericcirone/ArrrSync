@@ -48,15 +48,16 @@ python3 script/test_loopback.py   # rerun the engine tests against a disposable 
 ## Git and releases
 
 - Commit, push, tag or release only when the user asks. Commit messages: an imperative subject of about 72 characters, a blank line, then a body explaining what changed, why, and how it was verified.
-- Version numbers aren't stored in the project. They're passed at build time: `MARKETING_VERSION=X.Y.Z` and `CURRENT_PROJECT_VERSION=N`. The build number must go up with every release (0.1.9 was build 10). The release bundle ID is `com.cironestudios.arrsync`.
+- Version numbers aren't stored in the project. They're passed at build time: `MARKETING_VERSION=X.Y.Z` and `CURRENT_PROJECT_VERSION=N`. The build number must go up with every release (0.1.9 was build 10).
+- Release settings live in `.env` at the repo root, which git ignores (see `.env.example`): `ARRRSYNC_BUNDLE_ID` (the release bundle ID) and `NOTARYTOOL_PROFILE` (the notarytool keychain profile name). Read only those two keys. If `.env` or either key is missing, stop and ask the maintainer. Never guess a bundle ID or reuse one from a release, tag or another project: forks must ship under their own.
 - Release steps, all from the exact commit being released (outputs go to `.build/release/X.Y.Z/`, which git ignores):
-  1. Build a universal Release in a fresh derived-data folder, with signing turned off at build time:
+  1. Build a universal Release in a fresh derived-data folder, with signing turned off at build time, passing the bundle ID from `.env`:
      ```bash
-     xcodebuild -project ArrrSync.xcodeproj -scheme ArrrSync -configuration Release -derivedDataPath .build/release/X.Y.Z/dd -destination generic/platform=macOS ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" MARKETING_VERSION=X.Y.Z CURRENT_PROJECT_VERSION=N ARRRSYNC_BUNDLE_ID=com.cironestudios.arrsync CODE_SIGNING_ALLOWED=NO build
+     xcodebuild -project ArrrSync.xcodeproj -scheme ArrrSync -configuration Release -derivedDataPath .build/release/X.Y.Z/dd -destination generic/platform=macOS ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" MARKETING_VERSION=X.Y.Z CURRENT_PROJECT_VERSION=N ARRRSYNC_BUNDLE_ID="$ARRRSYNC_BUNDLE_ID" CODE_SIGNING_ALLOWED=NO build
      ```
      Confirm the version with `plutil` and the architectures with `lipo -archs`.
   2. Sign with the maintainer's Developer ID Application identity (`security find-identity -v -p codesigning`): `codesign --force --options runtime --timestamp --sign "<identity>" ArrrSync.app`, then `codesign --verify --deep --strict`.
-  3. Zip with `ditto -c -k --keepParent`, then run `xcrun notarytool submit <zip> --keychain-profile <profile> --wait`. The profile name is the `NOTARYTOOL_PROFILE` value in `../GIFBarn-Swift/.env` on the maintainer's Mac. Read only that key, keep credentials out of commands and logs, and ask the maintainer if it's missing.
+  3. Zip with `ditto -c -k --keepParent`, then run `xcrun notarytool submit <zip> --keychain-profile "$NOTARYTOOL_PROFILE" --wait`. Keep credentials out of commands and logs.
   4. Run `xcrun stapler staple` and `stapler validate`. `spctl --assess --type execute --verbose=2` must report `source=Notarized Developer ID`.
   5. Package `ArrrSync-X.Y.Z-macOS-universal.zip` (`ditto -c -k --keepParent`) and its `.sha256` (`shasum -a 256`), and check it with `shasum -c`.
   6. Create an annotated tag `vX.Y.Z` on the commit and push it. Then run `gh release create vX.Y.Z <zip> <zip>.sha256 --verify-tag --title "ArrrSync X.Y.Z"`. Write user-facing notes, ending with the standard install paragraph. Report the submission ID, the Gatekeeper result, the archive path and the checksum.
