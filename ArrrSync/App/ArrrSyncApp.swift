@@ -108,9 +108,28 @@ import UserNotifications
 private struct MenuBarLabel: View {
     let model: Coordinator, delegate: Delegate
     @Environment(\.openWindow) private var open
+    @State private var frame = 0
     var body: some View {
         let attention = model.data.history.first?.result == "Attention" || model.data.history.first?.result == "Failed" || !model.problem.isEmpty
-        Label("ArrrSync · " + (model.active != nil ? model.phase : model.data.paused ? "Paused" : attention ? "Attention" : "Idle"), systemImage: model.active != nil ? "arrow.triangle.2.circlepath" : model.data.paused ? "pause.circle" : attention ? "exclamationmark.triangle" : "sailboat")
+        let running = model.active != nil
+        Label {
+            Text("ArrrSync · " + (running ? model.phase : model.data.paused ? "Paused" : attention ? "Attention" : "Idle"))
+        } icon: {
+            // While a job runs, the boat rocks on the wave; at rest it sits still.
+            if running { Image(nsImage: SailingIcon.frames[frame % SailingIcon.count]) }
+            else if model.data.paused { Image(systemName: "pause.circle") }
+            else if attention { Image(systemName: "exclamationmark.triangle") }
+            else { Image(nsImage: SailingIcon.rest) }
+        }
+        .task(id: running) {
+            frame = 0
+            // Reduce Motion keeps the boat still.
+            guard running, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: SailingIcon.interval)
+                frame = (frame + 1) % SailingIcon.count
+            }
+        }
         .onAppear {
             delegate.model = model
             delegate.openMain = { open(id: "main") }
