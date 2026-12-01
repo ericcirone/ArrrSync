@@ -51,6 +51,8 @@ struct JobEditor: View {
                     Toggle("Preserve permissions", isOn: $job.permissions)
                     Toggle("Use compression", isOn: $job.compression)
                     Toggle("Compare checksums", isOn: $job.checksum)
+                    Picker("Symlinks", selection: $job.symlinks) { ForEach(Symlinks.allCases, id: \.self) { Text($0.rawValue) } }
+                    Text(job.symlinks.explanation).foregroundStyle(.secondary)
                     HStack {
                         Text("Exclude patterns · one per line, # for comments")
                         Spacer()

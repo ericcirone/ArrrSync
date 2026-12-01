@@ -19,6 +19,8 @@ struct Request {
     var queue: [Request] = []
     var active: Request?
     var started: Date?
+    /// Live log of the running operation, kept until the next one starts.
+    var log: JobLog?
     var discovery = ""
     var engineAvailable = false
     private let disk: Store
@@ -152,13 +154,18 @@ struct Request {
         let id = run.id
         if case .approved = item.mode { run.operation = "Manual upload" }
         data.history.insert(run, at: 0); persist()
+        let buffer = LogBuffer(), live = JobLog(job: item.job.id, name: item.job.name, operation: run.operation)
+        log = live
+        let drain = Task { @MainActor in
+            while !Task.isCancelled { live.append(buffer.drain()); try? await Task.sleep(for: .milliseconds(250)) }
+        }
         var transient = false
         let update: @Sendable (String) -> Void = { [weak self] value in Task { @MainActor in
             if self?.data.history.first?.id == id && self?.active != nil { self?.phase = value }
         } }
         do {
             try await flush()
-            let plan = try await transfer.preview(item.job, path: data.engine, progress: update)
+            let plan = try await transfer.preview(item.job, path: data.engine, log: buffer, progress: update)
             try Task.checkCancellation()
             var upload = false
             switch item.mode {
@@ -170,7 +177,7 @@ struct Request {
             }
             run.count = plan.count
             if upload && plan.count > 0 {
-                run.count = try await transfer.upload(plan, path: data.engine, progress: update)
+                run.count = try await transfer.upload(plan, path: data.engine, log: buffer, progress: update)
                 run.result = "Success"
                 lastNotification[item.job.id] = nil
             } else { run.result = plan.count == 0 ? "No changes" : "Preview ready" }
@@ -194,6 +201,8 @@ struct Request {
             }
         }
         run.end = .now
+        buffer.add(.status, "\(run.result)" + (run.detail.isEmpty ? "" : " · " + run.detail.trimmingCharacters(in: .whitespaces)))
+        drain.cancel(); live.append(buffer.drain()); live.result = run.result; live.finished = run.end
         if let i = data.history.firstIndex(where: { $0.id == run.id }) { data.history[i] = run }
         active = nil; phase = "Idle"; started = nil; work = nil; persist()
         scheduler?.finished(item, transient: transient); next()

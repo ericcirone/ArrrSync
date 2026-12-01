@@ -22,6 +22,17 @@ struct Problem: LocalizedError, Sendable {
 }
 
 enum Agent: String, Codable, CaseIterable { case system = "SSH configuration", onePassword = "1Password", custom = "Custom socket" }
+/// How symlinks inside the local folder are uploaded.
+enum Symlinks: String, Codable, CaseIterable {
+    case skip = "Skip", links = "Upload as links", follow = "Follow links"
+    var explanation: String {
+        switch self {
+        case .skip: "Symlinks aren’t uploaded. The preview lists them as Skipped."
+        case .links: "The server gets the same symlinks, pointing to the same targets. A link to an absolute path or outside this folder points to that path on the server."
+        case .follow: "Uploads the files and folders the symlinks point to, even outside this folder. A broken symlink stops the preview."
+        }
+    }
+}
 enum Schedule: String, Codable, CaseIterable { case manual = "Manual", changes = "On local changes", interval = "Every N minutes" }
 
 struct FolderID: Codable, Equatable {
@@ -70,6 +81,12 @@ struct Job: Identifiable, Codable, Equatable {
     var socket = ""
     var permissions = false, compression = false, checksum = false
     var excludes = ""
+    /// Optional so job libraries saved before this setting existed still load; nil means skip.
+    var symlinkMode: Symlinks?
+    var symlinks: Symlinks {
+        get { symlinkMode ?? .skip }
+        set { symlinkMode = newValue == .skip ? nil : newValue }
+    }
     var schedule = Schedule.manual
     var minutes = 15
     var enabled = false

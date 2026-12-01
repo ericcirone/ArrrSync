@@ -91,19 +91,24 @@ private struct JobDetail: View {
                         Text(job.enabled ? "\(job.schedule.rawValue) · \(model.data.paused ? "Paused" : "Enabled")" : "Manual uploads").foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("\(job.patterns.count) exclude rules").foregroundStyle(.secondary)
+                    Text("\(job.patterns.count) exclude rules · Symlinks: \(job.symlinks.rawValue)").foregroundStyle(.secondary)
                 }
                 if active || model.queue.contains(where: { $0.job.id == job.id }) {
                     HStack {
                         ProgressView().controlSize(.small); Text(model.status(job)).lineLimit(2)
                         if active, let start = model.started { Text(start, style: .timer).monospacedDigit() }
-                        Spacer(); Button("Cancel") { model.cancel(job.id) }
+                        Spacer()
+                        if active { Button("View Log") { open(id: "log") } }
+                        Button("Cancel") { model.cancel(job.id) }
                     }
                 } else {
                     HStack {
-                        Button("Preview Changes") { model.enqueue(job) }
-                        Button("Upload Now…") { model.enqueue(job) }.buttonStyle(.borderedProminent)
-                    }.disabled(job.validation == nil || !model.ready)
+                        Group {
+                            Button("Preview Changes") { model.enqueue(job) }
+                            Button("Upload Now…") { model.enqueue(job) }.buttonStyle(.borderedProminent)
+                        }.disabled(job.validation == nil || !model.ready)
+                        if model.log?.job == job.id { Spacer(); Button("View Last Log") { open(id: "log") } }
+                    }
                 }
                 if job.validation == nil { Label("Test the connection in Edit Job to enable uploads.", systemImage: "info.circle").foregroundStyle(.secondary) }
                 Divider()

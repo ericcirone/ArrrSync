@@ -11,6 +11,8 @@ struct Command: Sendable {
     var input: Data? = nil
     /// When false, stderr output from a successful (exit 0) command is not treated as a failure.
     var strictDiagnostics = true
+    /// Receives each stderr line as it arrives, for the live job log.
+    var diagnostics: (@Sendable (String) -> Void)? = nil
 }
 typealias RecordSink = @Sendable (Data) throws -> Void
 protocol Running: Sendable {
@@ -60,7 +62,7 @@ struct ProcessRunner: Running {
         }
         var descriptors = [stdout, stderr].map { pollfd(fd: $0.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0) }
         var buffer = [UInt8](repeating: 0, count: 65536)
-        var pending = Data(), diagnostic = Data(), failure: Error?, stopping: TimeInterval?
+        var pending = Data(), diagnostic = Data(), errorLine = Data(), failure: Error?, stopping: TimeInterval?
         let start = ProcessInfo.processInfo.systemUptime
         var status: Int32 = 0
         while true {
@@ -77,6 +79,13 @@ struct ProcessRunner: Running {
                     let n = read(descriptors[i].fd, &buffer, buffer.count)
                     if n <= 0 { if n == 0 || errno != EINTR { descriptors[i].fd = -1 }; continue }
                     if i == 1 {
+                        if let sink = command.diagnostics {
+                            for byte in buffer[..<n] {
+                                if byte == 10 || byte == 13 {
+                                    if !errorLine.isEmpty { sink(String(decoding: errorLine, as: UTF8.self)); errorLine.removeAll(keepingCapacity: true) }
+                                } else if errorLine.count < 4096 { errorLine.append(byte) }
+                            }
+                        }
                         diagnostic.append(contentsOf: buffer[..<n])
                         if diagnostic.count > 8192 { diagnostic = Data(diagnostic.suffix(8192)) }
                     } else if failure == nil {
@@ -94,6 +103,7 @@ struct ProcessRunner: Running {
             }
             if descriptors.allSatisfy({ $0.fd < 0 }), waitpid(pid, &status, WNOHANG) == pid { break }
         }
+        if !errorLine.isEmpty { command.diagnostics?(String(decoding: errorLine, as: UTF8.self)) }
         if let failure { throw failure }
         let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
         if code != 0 { throw Self.classify(code, String(decoding: diagnostic, as: UTF8.self)) }

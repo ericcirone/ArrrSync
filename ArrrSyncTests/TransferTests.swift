@@ -39,4 +39,38 @@ final class TransferTests: XCTestCase {
         XCTAssertNil(bytes(" 12 abc%"))
         XCTAssertNil(bytes("      "))
     }
+    func testLogBuffer() async throws {
+        let log = LogBuffer(progressInterval: 60)
+        log.add(.progress, "  1,000  10%  1.00MB/s  0:00:01")
+        log.add(.progress, "  2,000  20%  1.00MB/s  0:00:01") // throttled
+        log.add(.output, "   ")                               // blank lines are dropped
+        log.add(.warning, "bad\u{1B}[31mname\r")
+        let lines = log.drain()
+        XCTAssertEqual(lines.map(\.text), ["1,000  10%  1.00MB/s  0:00:01", "bad\\u{1B}[31mname"])
+        XCTAssertTrue(log.drain().isEmpty)
+        XCTAssertTrue(Transfer.isSummary(Data("sent 69 bytes  received 22 bytes  182.00 bytes/sec".utf8)))
+        XCTAssertTrue(Transfer.isSummary(Data("total size is 209,715,200  speedup is 2,304,562.64 (DRY RUN)".utf8)))
+        XCTAssertFalse(Transfer.isSummary(Data("sent.txt".utf8)))
+        // stderr reaches the log line by line while the command runs.
+        let errors = Lines()
+        let command = Command(path: "/bin/sh", args: ["-c", "printf 'one\\ntwo\\rthree' >&2"], strictDiagnostics: false, diagnostics: { try? errors.append(Data($0.utf8)) })
+        try await ProcessRunner().run(command) { _ in }
+        XCTAssertEqual(errors.values, ["one", "two", "three"])
+    }
+    func testSymlinkModeArguments() throws {
+        var job = Job(source: "/a", host: "h", destination: "/d")
+        let engine = EngineInfo(path: "/tmp/rsync", version: "3")
+        XCTAssertEqual(job.symlinks, .skip)
+        XCTAssertFalse(try Transfer().command(job, engine: engine, dry: true).args.contains { $0 == "--links" || $0 == "--copy-links" || $0 == "-l" || $0 == "-L" })
+        job.symlinks = .links
+        XCTAssertTrue(try Transfer().command(job, engine: engine, dry: true).args.contains("--links"))
+        job.symlinks = .follow
+        XCTAssertTrue(try Transfer().command(job, engine: engine, dry: false).args.contains("--copy-links"))
+        // Jobs saved before the setting existed have no key and load as Skip.
+        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as! [String: Any]
+        old.removeValue(forKey: "symlinkMode")
+        XCTAssertEqual(try JSONDecoder().decode(Job.self, from: JSONSerialization.data(withJSONObject: old)).symlinks, .skip)
+        job.symlinks = .skip
+        XCTAssertNil(job.symlinkMode)
+    }
 }

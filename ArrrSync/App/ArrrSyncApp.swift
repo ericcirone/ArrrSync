@@ -33,6 +33,7 @@ import SwiftUI
             NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: "Ship your files.")])
         } } }
         Window("Activity — ArrrSync", id: "activity") { Activity(model: model) }
+        Window("Log — ArrrSync", id: "log") { LogWindow(model: model) }.defaultSize(width: 820, height: 520)
         Settings { Preferences(model: model) }
         MenuBarExtra {
             MenuContent(model: model)
@@ -61,6 +62,7 @@ private struct MenuContent: View {
         Button(model.data.paused ? "Resume Automatic Uploads" : "Pause Automatic Uploads") { model.pause() }.disabled(!model.ready)
         Divider()
         Button("Open ArrrSync") { show("main") }; Button("Activity…") { show("activity") }
+        Button(model.active != nil ? "View Live Log…" : "View Last Log…") { show("log") }.disabled(model.log == nil)
         Button("Settings…") { settings(); NSApp.activate(ignoringOtherApps: true) }
         Divider(); Button("Quit ArrrSync") { NSApp.terminate(nil) }
     }
