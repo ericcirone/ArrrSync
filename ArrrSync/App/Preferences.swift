@@ -8,9 +8,10 @@ struct Preferences: View {
     @State private var message = ""
     @State private var clear = false
     @AppStorage(Delegate.menuBarOnlyKey) private var menuBarOnly = false
+    @Environment(\.openWindow) private var open
     var body: some View {
         Form {
-            Section("General") {
+            Section {
                 Toggle("Launch at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: { on in
                     Task { do { if on { try SMAppService.mainApp.register() } else { try await SMAppService.mainApp.unregister() } }
                         catch { message = error.localizedDescription }; login = SMAppService.mainApp.status }
@@ -27,14 +28,11 @@ struct Preferences: View {
                 }))
                 Text("ArrrSync also notifies you when an automatic upload waits for 1Password or another SSH agent to be approved. To keep these on screen until you dismiss them, set ArrrSync’s notification style to Alerts.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Notification Settings…") {
-                    let id = Bundle.main.bundleIdentifier ?? ""
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + id) { NSWorkspace.shared.open(url) }
-                }
+                HStack { Button("Notification Settings…") { SystemPane.notifications() }; Spacer(); HelpButton(.notifications) }
                 Stepper("Keep activity for \(model.data.retention) days", value: $model.data.retention, in: 1...365).onChange(of: model.data.retention) { model.persist() }
                 Button("Clear Activity History…") { clear = true }.disabled(model.active != nil || model.data.history.isEmpty)
-            }
-            Section("rsync engine") {
+            } header: { HelpHeader("General", .automation) }
+            Section {
                 Text(model.discovery.isEmpty ? "Checking installed engines…" : model.discovery).textSelection(.enabled)
                 HStack {
                     Button("Select Executable…") {
@@ -45,8 +43,8 @@ struct Preferences: View {
                     Button("Rescan") { Task { await model.rescan() } }
                 }.disabled(model.active != nil)
                 Text("Changing the executable requires testing each job again.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("SSH") {
+            } header: { HelpHeader("rsync engine", .rsync) }
+            Section {
                 Picker("Agent for new jobs", selection: $model.data.defaultAgent) { ForEach(Agent.allCases, id: \.self) { Text($0.rawValue) } }
                     .onChange(of: model.data.defaultAgent) { model.persist() }
                 Picker("Automatic uploads wait", selection: Binding(get: { model.data.automaticWait }, set: { model.data.automaticWait = $0; model.persist() })) {
@@ -55,6 +53,11 @@ struct Preferences: View {
                 Text("How long an automatic upload waits for the server and the SSH agent. If 1Password is locked, the approval notification arrives after this time. Manual uploads always wait 45 seconds, which leaves time to approve.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Enable the SSH agent in 1Password’s Developer settings. Choose 1Password in the job, or use an IdentityAgent entry in your SSH config. Verify the server fingerprint before enrolling a new host in Terminal.").foregroundStyle(.secondary)
+            } header: { HelpHeader("SSH", .connection) }
+            Section("Help") {
+                HStack { Button("ArrrSync Help…") { open.help() }; Button("Troubleshooting…") { open.help(.troubleshooting) } }
+                Text("Step-by-step setup for rsync, SSH keys, server host keys, 1Password, server folders and automatic uploads, and what each message means.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if !message.isEmpty { Text(message).textSelection(.enabled) }
         }.formStyle(.grouped).frame(width: 530, height: 570).disabled(!model.ready)

@@ -22,10 +22,14 @@ final class TransferTests: XCTestCase {
         let mine = Job.addingRecommended(to: "node_modules/\n.DS_Store")
         XCTAssertTrue(mine.hasPrefix("node_modules/\n.DS_Store\n# macOS metadata\n._*\n"))
         XCTAssertEqual(mine.components(separatedBy: "\n").filter { $0 == ".DS_Store" }.count, 1)
+        // A group whose patterns are all present adds no heading either.
+        XCTAssertEqual(mine.components(separatedBy: "\n").filter { $0 == "node_modules/" }.count, 1)
+        XCTAssertFalse(mine.contains("# Installed dependencies"))
+        XCTAssertTrue(fresh.contains("# Installed dependencies\nnode_modules/\n"))
         job.excludes = "# only a comment\n.git/"
         XCTAssertEqual(job.patterns, [".git/"])
         let args = try Transfer().command(Job(source: "/a", host: "h", destination: "/d", excludes: fresh), engine: EngineInfo(path: "/tmp/rsync", version: "3"), dry: true).args
-        XCTAssertTrue(args.contains("--exclude=._*") && args.contains("--exclude=~$*"))
+        XCTAssertTrue(args.contains("--exclude=._*") && args.contains("--exclude=~$*") && args.contains("--exclude=node_modules/"))
         XCTAssertFalse(args.contains { $0.hasPrefix("--exclude=#") })
     }
     func testProgressRecords() {

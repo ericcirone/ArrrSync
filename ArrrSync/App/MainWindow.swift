@@ -41,6 +41,7 @@ struct MainWindow: View {
                     Text("Keep a local folder up to date on your server.").foregroundStyle(.secondary).padding(.top, 3)
                     Text("Uploads can overwrite existing server files.").font(.callout).foregroundStyle(.secondary).padding(.top, 3)
                     Button("New Job…") { newJob() }.buttonStyle(.borderedProminent).controlSize(.large).padding()
+                    Button("Getting Started Guide") { open.help(.gettingStarted) }.buttonStyle(.link)
                     Spacer()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -49,6 +50,7 @@ struct MainWindow: View {
             Button("New Job", systemImage: "plus") { newJob() }.keyboardShortcut("n").disabled(!model.ready)
             Button("Activity", systemImage: "clock.arrow.circlepath") { open(id: "activity") }
             Button("Settings", systemImage: "gearshape") { settings() }
+            Button("Help", systemImage: "questionmark.circle") { open.help() }
         }
         .frame(minWidth: 780, minHeight: 480)
         .sheet(item: $model.editor) { job in JobEditor(job: job, test: model.test, scanHostKey: model.scanHostKey, trust: model.trust, save: model.save) }
@@ -111,6 +113,9 @@ private struct JobDetail: View {
                     }
                 }
                 if job.validation == nil { Label("Test the connection in Edit Job to enable uploads.", systemImage: "info.circle").foregroundStyle(.secondary) }
+                if let last = model.data.history.first(where: { $0.job == job.id }), ["Failed", "Attention", "Warning", "Interrupted"].contains(last.result), !active {
+                    Button("What does this mean?") { open.help(.troubleshooting) }.buttonStyle(.link)
+                }
                 Divider()
                 HStack { Text("Captain’s Log").font(.title3.bold()); Spacer(); Button("All Activity") { open(id: "activity") } }
                 let recent = model.data.history.filter { $0.job == job.id }.prefix(4)

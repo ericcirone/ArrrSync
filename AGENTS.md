@@ -14,8 +14,8 @@ Read the spec that covers your change before editing. Where they conflict with c
 ## Layout
 
 - `ArrrSync/Core/` — no UI. `Models.swift` (Job, Library, Problem, FolderID), `Connection.swift` (ssh options, connection test, host-key scan and trust), `Transfer.swift` (preview/upload, rsync output parsing), `ProcessRunner.swift` (posix_spawn, process groups, cancellation, error classification), `JobLog.swift` (live log), `Store.swift` (atomic JSON persistence).
-- `ArrrSync/Services/` — `Coordinator.swift` (the single `@MainActor` model and the serial job queue), `Scheduler.swift` (FSEvents and interval automation).
-- `ArrrSync/App/` — SwiftUI views and windows, the menu bar extra and the app delegate.
+- `ArrrSync/Services/` — `Coordinator.swift` (the single `@MainActor` model and the serial job queue), `Scheduler.swift` (FSEvents and interval automation), `HelpContent.swift` (the in-app help topics, kept free of SwiftUI so tests can check them).
+- `ArrrSync/App/` — SwiftUI views and windows, the menu bar extra and the app delegate. `Help.swift` renders the Help window; update `HelpContent.swift` when behavior, labels or messages change.
 - `ArrrSyncTests/` — XCTest. `EngineIntegrationTests` runs real rsync through a local pipe transport, or through a disposable sshd when run by `script/test_loopback.py`.
 - The Xcode project uses synchronized folders: new `.swift` files under `ArrrSync/` or `ArrrSyncTests/` join their target automatically.
 - `ArrrSync-Info.plist` holds Info.plist keys that Xcode can't generate from `INFOPLIST_KEY_` settings (the default notification style, Alerts). It's merged into the generated Info.plist and stays outside `ArrrSync/` so the synchronized folder doesn't copy it as a resource.

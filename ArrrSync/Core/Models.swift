@@ -99,11 +99,13 @@ struct Job: Identifiable, Codable, Equatable {
     var address: String { (user.isEmpty ? "" : user + "@") + host + ":" + destination }
     /// rsync exclude patterns, one per line. Lines starting with # are comments.
     var patterns: [String] { excludes.components(separatedBy: "\n").filter { !$0.isEmpty && !$0.hasPrefix("#") } }
-    /// System clutter and unfinished files that are never the user's own work.
+    /// System clutter, unfinished files and installed dependencies: nothing the user wrote, and
+    /// dependency folders are reinstalled from the project's package files rather than uploaded.
     static let recommendedExcludes: [(heading: String, patterns: [String])] = [
         ("# macOS metadata", [".DS_Store", "._*", ".Spotlight-V100/", ".Trashes/", ".fseventsd/", ".TemporaryItems/", ".DocumentRevisions-V100/"]),
         ("# Windows metadata", ["Thumbs.db", "desktop.ini"]),
         ("# Unfinished downloads and lock files", ["*.download/", "*.crdownload", "*.part", "~$*", "*.swp"]),
+        ("# Installed dependencies", ["node_modules/"]),
     ]
     /// Append the recommended patterns that are missing, leaving the user's lines as they are.
     static func addingRecommended(to excludes: String) -> String {

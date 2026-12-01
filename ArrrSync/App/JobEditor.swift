@@ -3,6 +3,7 @@ import AppKit
 
 struct JobEditor: View {
     @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) private var openWindow
     @State var job: Job
     let test: (Job) async throws -> EndpointID
     let scanHostKey: (Job) async throws -> HostKey
@@ -17,21 +18,25 @@ struct JobEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(job.name.isEmpty ? "New Job" : "Job Settings").font(.title2.bold()).padding()
             Form {
-                Section("Local folder") {
+                Section {
                     TextField("Job name", text: $job.name)
                     LabeledContent("Folder") {
                         Text(job.source.isEmpty ? "Choose a folder" : job.source).lineLimit(2)
                         Button("Choose…") { choose() }
                     }
-                }
-                Section("SSH connection") {
+                } header: { HelpHeader("Local folder", .gettingStarted) }
+                Section {
                     TextField("Host or SSH alias", text: $job.host)
                     TextField("Username (optional)", text: $job.user)
                     TextField("Port (optional)", text: $job.port)
                     Picker("SSH agent", selection: $job.agent) { ForEach(Agent.allCases, id: \.self) { Text($0.rawValue) } }
                     if job.agent == .onePassword {
-                        Text("Enable Use the SSH Agent in 1Password’s Developer settings. When testing, allow ArrrSync to access data from other apps if macOS asks, then approve the SSH request in 1Password.")
-                            .foregroundStyle(.secondary)
+                        HStack(alignment: .top) {
+                            Text("Enable Use the SSH Agent in 1Password’s Developer settings. When testing, allow ArrrSync to access data from other apps if macOS asks, then approve the SSH request in 1Password.")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            HelpButton(.onePassword)
+                        }
                         if job.schedule != .manual {
                             Text("1Password asks again after it locks. Automatic uploads then wait, and ArrrSync sends a notification with Upload Now if notifications are on. For fewer prompts, adjust 1Password’s auto-lock and SSH key approval settings.")
                                 .foregroundStyle(.secondary)
@@ -45,12 +50,14 @@ struct JobEditor: View {
                     Text(feedback.isEmpty ? (job.validation == nil ? "Connection requires validation." : "Connection verified.") : feedback)
                         .foregroundStyle(.secondary).textSelection(.enabled)
                     if recovery == .trustHost {
-                        Button("Review Server Key…") { reviewHostKey() }
+                        HStack { Button("Review Server Key…") { reviewHostKey() }; Spacer(); HelpButton(.hostKeys) }
                     } else if recovery == .privacySettings {
-                        Button("Open Privacy Settings") { Self.openPrivacySettings() }
+                        HStack { Button("Open Privacy Settings") { Self.openPrivacySettings() }; Spacer(); HelpButton(.permissions) }
+                    } else if !feedback.isEmpty && job.validation == nil {
+                        HStack { Spacer(); Button("Troubleshooting…") { openWindow.help(.troubleshooting) }.buttonStyle(.link) }
                     }
-                }
-                Section("Upload options") {
+                } header: { HelpHeader("SSH connection", .connection) }
+                Section {
                     Text("Copy adds and updates files. Existing server edits may be overwritten. Files found only on the server are kept.").foregroundStyle(.secondary)
                     Toggle("Preserve permissions", isOn: $job.permissions)
                     Toggle("Use compression", isOn: $job.compression)
@@ -62,15 +69,15 @@ struct JobEditor: View {
                         Spacer()
                         Button("Add Recommended") { job.excludes = Job.addingRecommended(to: job.excludes) }
                             .disabled(Job.addingRecommended(to: job.excludes) == job.excludes)
-                            .help("Skip macOS and Windows metadata, unfinished downloads and lock files.")
+                            .help("Skip macOS and Windows metadata, unfinished downloads, lock files and node_modules folders.")
                     }
                     TextEditor(text: $job.excludes).font(.body.monospaced()).frame(minHeight: 55)
-                }
-                Section("Automatic uploads") {
+                } header: { HelpHeader("Upload options", .whatUploads) }
+                Section {
                     Picker("Schedule", selection: $job.schedule) { ForEach(Schedule.allCases, id: \.self) { Text($0.rawValue) } }
                     if job.schedule == .interval { Stepper("Every \(job.minutes) minutes", value: $job.minutes, in: 1...10080) }
                     Toggle("Enable automatic uploads", isOn: $job.enabled).disabled(job.schedule == .manual || job.validation == nil)
-                }
+                } header: { HelpHeader("Automatic uploads", .automation) }
             }.formStyle(.grouped).disabled(checking)
             Divider()
             HStack {
@@ -124,7 +131,7 @@ struct JobEditor: View {
     }
     static func openPrivacySettings() {
         // Full Disk Access can only be granted by the user; this opens the right pane.
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+        SystemPane.fullDiskAccess()
     }
     func choose() {
         let panel = NSOpenPanel()

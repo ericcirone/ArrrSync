@@ -79,6 +79,10 @@ Quit
 
 Upload All queues validated jobs in copy mode; show one clear confirmation summarizing destinations and overwrite behavior, then per-job preview or non-destructive batch review. Never run mirror from menu bar. Opening main window should activate app. Quit with active work offers cancel-and-quit or stay; explain interrupted files may remain. Closing main window must not quit or stop monitoring.
 
+## Help
+
+A Help window with searchable topics in three groups: Set Up (getting started, rsync, SSH connection, host keys, 1Password, other agents, server folder), Use ArrrSync (what gets uploaded, preview and upload, automatic uploads, notifications, menu bar) and Fix Problems (troubleshooting by message, macOS permissions, privacy and safety). Pages use plain language, numbered steps, copyable commands and buttons that open the relevant System Settings pane. Reach it from the Help menu (⌘?), the main window toolbar, the menu bar menu (needed in menu bar only mode), Settings and the ? buttons on job editor and Settings sections. Keep its text in step with labels, messages and behavior.
+
 ## Settings
 
 General (launch at login, notifications, history retention), Engine (detected rsync path/version, select executable, rescan), SSH (default agent, how long automatic uploads wait for the server and agent, test socket status, setup help). Provide obvious setup guidance for missing dependencies. No hidden privileged helper or Full Disk Access requests by default.

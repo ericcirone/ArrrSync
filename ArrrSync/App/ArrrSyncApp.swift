@@ -92,11 +92,15 @@ import UserNotifications
         }.defaultSize(width: 960, height: 640)
         // In menu bar only mode ArrrSync starts with just its menu bar icon.
         .defaultLaunchBehavior(menuBarOnly ? .suppressed : .presented)
-        .commands { CommandGroup(replacing: .appInfo) { Button("About ArrrSync") {
-            NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: "Ship your files.")])
-        } } }
+        .commands {
+            CommandGroup(replacing: .appInfo) { Button("About ArrrSync") {
+                NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: "Ship your files.")])
+            } }
+            HelpCommands()
+        }
         Window("Activity — ArrrSync", id: "activity") { Activity(model: model) }
         Window("Log — ArrrSync", id: "log") { LogWindow(model: model) }.defaultSize(width: 820, height: 520)
+        Window("ArrrSync Help", id: "help") { HelpWindow() }.defaultSize(width: 900, height: 640)
         Settings { Preferences(model: model) }
         MenuBarExtra {
             MenuContent(model: model)
@@ -157,6 +161,7 @@ private struct MenuContent: View {
         Button("Show Main Window") { show("main") }; Button("Activity…") { show("activity") }
         Button(model.active != nil ? "View Live Log…" : "View Last Log…") { show("log") }.disabled(model.log == nil)
         Button("Settings…") { settings(); NSApp.activate(ignoringOtherApps: true) }
+        Button("ArrrSync Help…") { open.help() }
         Divider(); Button("Quit ArrrSync") { NSApp.terminate(nil) }
     }
 }
