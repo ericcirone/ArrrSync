@@ -75,7 +75,7 @@ struct JobEditor: View {
             Button("Trust and Test Again") { trustAndTest(key) }
             Button("Cancel", role: .cancel) { hostKey = nil }
         } message: { key in
-            Text("\(job.host) presented this host key:\n\n\(key.fingerprints.joined(separator: "\n"))\n\nTrust it only if it matches the fingerprint shown by your server or hosting provider. ArrrSync will add it to \((key.file as NSString).abbreviatingWithTildeInPath).")
+            Text("\(job.host) presented this host key:\n\n\(key.fingerprints.joined(separator: "\n"))\n\nTrust it only if it matches the fingerprint shown by your server or hosting provider. ArrrSync saves it in its own list of trusted servers and doesn’t change your ~/.ssh/known_hosts.")
         }
         .onChange(of: [job.source, job.host, job.user, job.port, job.destination, job.agent.rawValue, job.socket]) {
             job.validation = nil; job.enabled = false; feedback = ""; recovery = nil

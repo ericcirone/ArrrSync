@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 
 struct EngineInfo: Equatable, Sendable { var path: String, version: String }
-/// A server key captured for the user to review before it's added to known_hosts.
+/// A server key captured for the user to review before ArrrSync trusts it.
 struct HostKey: Sendable, Equatable {
     var entries: [String], fingerprints: [String], file: String
 }
@@ -72,6 +72,9 @@ struct Connection: Sendable {
         var args = ["-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none", "-oRequestTTY=no", "-oConnectTimeout=12", "-oServerAliveInterval=15", "-oServerAliveCountMax=3","-oPreferredAuthentications=publickey","-oPermitLocalCommand=no",
                     // OpenSSH 10.1+ logs post-quantum key exchange warnings to stderr, which would fail otherwise-successful runs.
                     "-oLogLevel=ERROR"]
+        // Servers trusted in ArrrSync live in its own file, consulted alongside the system list. This works whatever
+        // UserKnownHostsFile says (including /dev/null) and leaves ~/.ssh untouched. A changed key in any file still fails.
+        if let trusted = trustedHostsOption { args.append(trusted) }
         if job.agent != .system { args.append("-oIdentityAgent=SSH_AUTH_SOCK") }
         if !job.user.isEmpty { args += ["-l", job.user] }
         if !job.port.isEmpty { args += ["-p", job.port] }
@@ -102,25 +105,17 @@ struct Connection: Sendable {
             throw Problem("ArrrSync couldn’t connect to the \(name). Make sure it’s running and unlocked. If macOS asks to let ArrrSync access data from other apps, click Allow. If you denied access earlier, turn on ArrrSync in Privacy & Security → Full Disk Access.", recovery: .privacySettings)
         }
     }
-    /// Where ssh stores newly trusted keys for this job: the first UserKnownHostsFile from `ssh -G`.
-    static func knownHostsFile(_ config: [String]) throws -> String {
-        let fallback = "~/.ssh/known_hosts"
-        var value = config.first { $0.hasPrefix("userknownhostsfile ") }.map { String($0.dropFirst("userknownhostsfile ".count)) } ?? fallback
-        if value.hasPrefix("\"") { value = String(value.dropFirst().prefix { $0 != "\"" }) }
-        else { value = String(value.prefix { $0 != " " }) }
-        if value.isEmpty { value = fallback }
-        let path = (value as NSString).expandingTildeInPath
-        guard path.hasPrefix("/"), !path.contains("%"), path != "/dev/null", !path.hasControls else {
-            throw Problem("Your SSH configuration uses a custom known hosts setting. Connect once in Terminal to trust this server.")
-        }
-        return path
+    /// Host keys the user trusted from ArrrSync.
+    static let trustedHostsFile = URL.applicationSupportDirectory.appending(path: "ArrrSync/known_hosts").path
+    static var trustedHostsOption: String? {
+        let file = trustedHostsFile
+        guard file.hasPrefix("/"), !file.contains("\""), !file.contains("%"), !file.hasControls else { return nil }
+        return "-oGlobalKnownHostsFile=/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2 \"" + file + "\""
     }
     /// Fetch the key the server presents, as ssh itself would record it (aliases, HostKeyAlias,
-    /// ports, ProxyJump, hashing), without authenticating or touching the user's known_hosts.
+    /// ports, ProxyJump, hashing), without authenticating or touching any known_hosts file.
     func scanHostKey(_ job: Job) async throws -> HostKey {
         try job.check()
-        let config = try await output(Command(path: "/usr/bin/ssh", args: Self.options(job) + ["-G", job.host], timeout: 15))
-        let file = try Self.knownHostsFile(config)
         let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "ArrrSync-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -145,9 +140,9 @@ struct Connection: Sendable {
             return type + " " + print
         }
         guard !fingerprints.isEmpty else { throw Problem("ArrrSync couldn’t read the server’s host key fingerprint.") }
-        return HostKey(entries: lines, fingerprints: fingerprints, file: file)
+        return HostKey(entries: lines, fingerprints: fingerprints, file: Self.trustedHostsFile)
     }
-    /// Append a reviewed key to the user's known_hosts file.
+    /// Append a reviewed key to ArrrSync's trusted hosts file.
     static func trust(_ key: HostKey) throws {
         let url = URL(fileURLWithPath: key.file), fm = FileManager.default
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

@@ -15,16 +15,19 @@ final class ConnectionTests: XCTestCase {
         XCTAssertTrue(ProcessRunner.classify(255,"Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures").message.contains("IdentitiesOnly"))
         XCTAssertEqual(ProcessRunner.classify(255,"ssh: Could not resolve hostname nope: nodename nor servname provided").kind,.network)
     }
+    func testTrustedHostsOptionParsesInSSH() async throws {
+        // Application Support contains a space, so this also covers ssh's quoting.
+        let job = Job(name: "x", source: "/", folder: nil, host: "h", destination: "/d")
+        let config = try await Connection().output(Command(path: "/usr/bin/ssh", args: ["-F", "/dev/null"] + Connection.options(job) + ["-G", "h"], timeout: 15))
+        XCTAssertEqual(config.first { $0.hasPrefix("globalknownhostsfile ") }, "globalknownhostsfile /etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2 " + Connection.trustedHostsFile)
+    }
     func testHostKeyRecovery() throws {
         let unknown = ProcessRunner.classify(255, "No ED25519 host key is known for example.com and you have requested strict checking.\nHost key verification failed.")
         XCTAssertEqual(unknown.recovery, .trustHost)
         let changed = ProcessRunner.classify(255, "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key for example.com has changed and you have requested strict checking.\nHost key verification failed.")
         XCTAssertNil(changed.recovery)
         XCTAssertEqual(changed.kind, .safety)
-        XCTAssertEqual(try Connection.knownHostsFile(["user x", "userknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2"]), NSHomeDirectory() + "/.ssh/known_hosts")
-        XCTAssertEqual(try Connection.knownHostsFile(["userknownhostsfile \"/tmp/a b/hosts\" /x"]), "/tmp/a b/hosts")
-        XCTAssertEqual(try Connection.knownHostsFile([]), NSHomeDirectory() + "/.ssh/known_hosts")
-        XCTAssertThrowsError(try Connection.knownHostsFile(["userknownhostsfile /dev/null"]))
+        XCTAssertTrue(Connection.options(Job(name: "x", source: "/", folder: nil, host: "h", destination: "/d")).contains(Connection.trustedHostsOption!))
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appending(path: "ssh/known_hosts").path
