@@ -81,4 +81,4 @@ Upload All queues validated jobs in copy mode; show one clear confirmation summa
 
 ## Settings
 
-General (launch at login, notifications, history retention), Engine (detected rsync path/version, select executable, rescan), SSH (default agent, test socket status, setup help). Provide obvious setup guidance for missing dependencies. No hidden privileged helper or Full Disk Access requests by default.
+General (launch at login, notifications, history retention), Engine (detected rsync path/version, select executable, rescan), SSH (default agent, how long automatic uploads wait for the server and agent, test socket status, setup help). Provide obvious setup guidance for missing dependencies. No hidden privileged helper or Full Disk Access requests by default.

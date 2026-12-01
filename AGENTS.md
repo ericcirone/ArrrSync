@@ -18,6 +18,7 @@ Read the spec that covers your change before editing. Where they conflict with c
 - `ArrrSync/App/` — SwiftUI views and windows, the menu bar extra and the app delegate.
 - `ArrrSyncTests/` — XCTest. `EngineIntegrationTests` runs real rsync through a local pipe transport, or through a disposable sshd when run by `script/test_loopback.py`.
 - The Xcode project uses synchronized folders: new `.swift` files under `ArrrSync/` or `ArrrSyncTests/` join their target automatically.
+- `ArrrSync-Info.plist` holds Info.plist keys that Xcode can't generate from `INFOPLIST_KEY_` settings (the default notification style, Alerts). It's merged into the generated Info.plist and stays outside `ArrrSync/` so the synchronized folder doesn't copy it as a resource.
 
 ## Build and test
 

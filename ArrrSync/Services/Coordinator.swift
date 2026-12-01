@@ -180,7 +180,8 @@ struct Notice: Sendable, Equatable {
         } }
         do {
             try await flush()
-            let plan = try await transfer.preview(item.job, path: data.engine, log: buffer, progress: update)
+            let wait = TimeInterval(item.automatic ? data.automaticWait : Library.defaultWait)
+            let plan = try await transfer.preview(item.job, path: data.engine, log: buffer, wait: wait, progress: update)
             try Task.checkCancellation()
             var upload = false
             switch item.mode {
@@ -192,7 +193,7 @@ struct Notice: Sendable, Equatable {
             }
             run.count = plan.count
             if upload && plan.count > 0 {
-                run.count = try await transfer.upload(plan, path: data.engine, log: buffer, progress: update)
+                run.count = try await transfer.upload(plan, path: data.engine, log: buffer, wait: wait, progress: update)
                 run.result = "Success"
                 lastNotification[item.job.id] = nil
             } else { run.result = plan.count == 0 ? "No changes" : "Preview ready" }

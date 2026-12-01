@@ -13,4 +13,15 @@ final class StoreTests: XCTestCase {
         XCTAssertThrowsError(try store.save(Library()))
         XCTAssertEqual(try String(contentsOf: store.file, encoding: .utf8), "broken")
     }
+    func testAutomaticWaitDefaultsForOlderLibraries() throws {
+        var library = Library()
+        XCTAssertNil(library.agentWait); XCTAssertEqual(library.automaticWait, 45)
+        let old = try JSONEncoder().encode(library)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("agentWait"))
+        XCTAssertEqual(try JSONDecoder().decode(Library.self, from: old).automaticWait, 45)
+        library.automaticWait = 15
+        XCTAssertEqual(try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(library)).automaticWait, 15)
+        library.automaticWait = 45
+        XCTAssertNil(library.agentWait)
+    }
 }

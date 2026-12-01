@@ -123,6 +123,8 @@
 				<string>YES</string>
 				<key>GENERATE_INFOPLIST_FILE</key>
 				<string>YES</string>
+				<key>INFOPLIST_FILE</key>
+				<string>ArrrSync-Info.plist</string>
 				<key>INFOPLIST_KEY_LSApplicationCategoryType</key>
 				<string>public.app-category.utilities</string>
 				<key>INFOPLIST_KEY_NSLocalNetworkUsageDescription</key>
@@ -157,6 +159,8 @@
 				<string>YES</string>
 				<key>GENERATE_INFOPLIST_FILE</key>
 				<string>YES</string>
+				<key>INFOPLIST_FILE</key>
+				<string>ArrrSync-Info.plist</string>
 				<key>INFOPLIST_KEY_LSApplicationCategoryType</key>
 				<string>public.app-category.utilities</string>
 				<key>INFOPLIST_KEY_NSLocalNetworkUsageDescription</key>

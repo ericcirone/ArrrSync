@@ -156,4 +156,13 @@ struct Library: Codable {
     var jobs: [Job] = [], history: [Run] = []
     var engine = "", defaultAgent = Agent.system, paused = false, notifications = false
     var retention = 30
+    /// Seconds an automatic upload waits for the server and the SSH agent. Optional so libraries saved
+    /// before this setting existed still load; nil means the default.
+    var agentWait: Int?
+    var automaticWait: Int {
+        get { agentWait ?? Self.defaultWait }
+        set { agentWait = newValue == Self.defaultWait ? nil : newValue }
+    }
+    /// Manual runs always use the default, which leaves time to unlock 1Password and approve.
+    static let defaultWait = 45, waitChoices = [15, 30, 45, 60, 120]
 }

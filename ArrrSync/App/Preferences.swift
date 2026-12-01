@@ -25,8 +25,12 @@ struct Preferences: View {
                         if on && !model.data.notifications { message = "Enable notifications for ArrrSync in System Settings." }; model.persist()
                     } catch { message = error.localizedDescription } }
                 }))
-                Text("ArrrSync also notifies you when an automatic upload waits for 1Password or another SSH agent to be approved.")
+                Text("ArrrSync also notifies you when an automatic upload waits for 1Password or another SSH agent to be approved. To keep these on screen until you dismiss them, set ArrrSync’s notification style to Alerts.")
                     .font(.caption).foregroundStyle(.secondary)
+                Button("Notification Settings…") {
+                    let id = Bundle.main.bundleIdentifier ?? ""
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + id) { NSWorkspace.shared.open(url) }
+                }
                 Stepper("Keep activity for \(model.data.retention) days", value: $model.data.retention, in: 1...365).onChange(of: model.data.retention) { model.persist() }
                 Button("Clear Activity History…") { clear = true }.disabled(model.active != nil || model.data.history.isEmpty)
             }
@@ -45,6 +49,11 @@ struct Preferences: View {
             Section("SSH") {
                 Picker("Agent for new jobs", selection: $model.data.defaultAgent) { ForEach(Agent.allCases, id: \.self) { Text($0.rawValue) } }
                     .onChange(of: model.data.defaultAgent) { model.persist() }
+                Picker("Automatic uploads wait", selection: Binding(get: { model.data.automaticWait }, set: { model.data.automaticWait = $0; model.persist() })) {
+                    ForEach(Library.waitChoices, id: \.self) { Text($0 < 60 ? "\($0) seconds" : $0 == 60 ? "1 minute" : "\($0 / 60) minutes") }
+                }
+                Text("How long an automatic upload waits for the server and the SSH agent. If 1Password is locked, the approval notification arrives after this time. Manual uploads always wait 45 seconds, which leaves time to approve.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("Enable the SSH agent in 1Password’s Developer settings. Choose 1Password in the job, or use an IdentityAgent entry in your SSH config. Verify the server fingerprint before enrolling a new host in Terminal.").foregroundStyle(.secondary)
             }
             if !message.isEmpty { Text(message).textSelection(.enabled) }

@@ -92,11 +92,11 @@ struct Connection: Sendable {
         return command
     }
     /// Ask the selected agent for its keys so access and empty-agent problems get specific guidance.
-    func checkAgent(_ job: Job) async throws {
+    func checkAgent(_ job: Job, wait: TimeInterval = TimeInterval(Library.defaultWait)) async throws {
         guard let socket = try Self.socket(job) else { return }
         let name = job.agent == .onePassword ? "1Password SSH agent" : "SSH agent"
         do {
-            _ = try await output(Command(path: "/usr/bin/ssh-add", args: ["-l"], environment: ["SSH_AUTH_SOCK": socket], timeout: 45, strictDiagnostics: false))
+            _ = try await output(Command(path: "/usr/bin/ssh-add", args: ["-l"], environment: ["SSH_AUTH_SOCK": socket], timeout: wait, strictDiagnostics: false))
         } catch let error as Problem where error.code == 1 {
             throw Problem(job.agent == .onePassword
                 ? "The 1Password SSH agent has no keys available. Unlock 1Password and check that your SSH key is in a vault the agent uses (Settings → Developer → SSH Agent), then test again."
@@ -175,7 +175,8 @@ struct Connection: Sendable {
         }
         try handle.write(contentsOf: Data(text.utf8))
     }
-    func identity(_ job: Job, engine: EngineInfo) async throws -> EndpointID {
+    /// `wait` limits each step that may wait for the SSH agent: the agent check and the server check.
+    func identity(_ job: Job, engine: EngineInfo, wait: TimeInterval = TimeInterval(Library.defaultWait)) async throws -> EndpointID {
         try job.check()
         let effective = try await output(ssh(job, ["-G", job.host])).filter { $0.hasPrefix("hostname ") || $0.hasPrefix("port ") || $0.hasPrefix("user ") }.joined(separator: "\n")
         // Verify physical path and device/inode on GNU/Linux and Darwin. No remote writes.
@@ -194,9 +195,9 @@ struct Connection: Sendable {
         printf '%s\\n' "$actual" "$ident"
         rsync --protect-args --itemize-changes --outbuf=L --version
         """
-        try await checkAgent(job)
+        try await checkAgent(job, wait: wait)
         let reply: [String]
-        do { reply = try await output(self.script(job, script)) }
+        do { reply = try await output(self.script(job, script, timeout: wait)) }
         catch let error as Problem {
             switch error.code {
             case 71: throw Problem("The server directory must exist and allow reading, writing and traversal.", .safety, 71)

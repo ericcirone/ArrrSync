@@ -77,7 +77,7 @@ Priority: Must = MVP; Should = add if straightforward after Must items; Later = 
 | H-01 | Must | Keep per-job and global activity history with run type, timestamps, result, duration, counters if known, and error detail. |
 | H-02 | Must | Store bounded logs locally, redact secrets and control sequences, allow copying diagnostics; remote/local paths may be sensitive and stay on-device. |
 | H-03 | Must | Default history retention 30 days and log storage cap 50 MB, configurable or documented; active run logs not pruned. |
-| H-04 | Must | Global settings include rsync executable, SSH agent preference, launch at login, notifications, and history clearing. |
+| H-04 | Must | Global settings include rsync executable, SSH agent preference, how long automatic uploads wait for the server and SSH agent, launch at login, notifications, and history clearing. |
 | H-05 | Must | No accounts, analytics, background network access other than configured SSH transfers, or cloud storage of configuration. |
 
 ## Branding requirements

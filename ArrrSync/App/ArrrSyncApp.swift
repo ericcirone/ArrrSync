@@ -13,7 +13,7 @@ import UserNotifications
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories([UNNotificationCategory(identifier: Coordinator.approvalCategory,
-            actions: [UNNotificationAction(identifier: Coordinator.uploadAction, title: "Upload Now")], intentIdentifiers: [])])
+            actions: [UNNotificationAction(identifier: Coordinator.uploadAction, title: "Upload Now", options: [.foreground])], intentIdentifiers: [])])
     }
     /// Show ArrrSync's notifications even while it's the active app.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -24,14 +24,19 @@ import UserNotifications
         guard let job = (response.notification.request.content.userInfo["job"] as? String).flatMap(UUID.init) else { return }
         await MainActor.run { respond(action, job: job) }
     }
-    /// Upload Now resumes the held job and runs it, so the agent's prompt appears while the user is there.
-    /// Clicking the notification itself opens the job.
+    /// Clicking the notification opens the job. Upload Now also resumes the held job and runs it.
+    /// ArrrSync comes to the front first: in practice 1Password doesn't show its unlock and approval prompt
+    /// for a request from a background app, so the run would wait without asking.
     private func respond(_ action: String, job: UUID) {
-        guard let model else { openMain?(); return }
-        if action == Coordinator.uploadAction { model.resume(job); return }
-        guard action == UNNotificationDefaultActionIdentifier else { return }
-        if model.data.jobs.contains(where: { $0.id == job }) { model.selection = job }
+        guard action == Coordinator.uploadAction || action == UNNotificationDefaultActionIdentifier else { return }
+        if let model, model.data.jobs.contains(where: { $0.id == job }) { model.selection = job }
         openMain?(); NSApp.activate(ignoringOtherApps: true)
+        guard action == Coordinator.uploadAction, let model else { return }
+        Task {
+            // Activation completes asynchronously; start once ArrrSync is frontmost, or after two seconds.
+            for _ in 0..<20 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(100)) }
+            model.resume(job)
+        }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.applyDockPolicy()

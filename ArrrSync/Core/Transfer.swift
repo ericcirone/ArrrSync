@@ -78,10 +78,10 @@ private final class Scan: @unchecked Sendable {
 
 struct Transfer: Sendable {
     var connection = Connection()
-    func verified(_ job: Job, path: String) async throws -> EngineInfo {
+    func verified(_ job: Job, path: String, wait: TimeInterval) async throws -> EngineInfo {
         guard let saved = job.validation else { throw Problem("Test and save the connection first.") }
         let engine = try await connection.locate(path)
-        guard try await connection.identity(job, engine: engine) == saved else { throw Problem("The endpoint, directory identity or rsync version changed. Review and retest this job.") }
+        guard try await connection.identity(job, engine: engine, wait: wait) == saved else { throw Problem("The endpoint, directory identity or rsync version changed. Review and retest this job.") }
         return engine
     }
     func command(_ job: Job, engine: EngineInfo, dry: Bool) throws -> Command {
@@ -110,12 +110,14 @@ struct Transfer: Sendable {
             throw error
         }
     }
-    func preview(_ job: Job, path: String, log: LogBuffer? = nil, progress: @escaping @Sendable (String) -> Void) async throws -> Preview {
-        try await diagnosed(job, log: log) { try await dryRun(job, path: path, log: log, progress: progress) }
+    /// `wait` limits the server check, the step where a locked SSH agent holds the connection.
+    func preview(_ job: Job, path: String, log: LogBuffer? = nil, wait: TimeInterval = TimeInterval(Library.defaultWait),
+                 progress: @escaping @Sendable (String) -> Void) async throws -> Preview {
+        try await diagnosed(job, log: log) { try await dryRun(job, path: path, log: log, wait: wait, progress: progress) }
     }
-    private func dryRun(_ job: Job, path: String, log: LogBuffer?, progress: @escaping @Sendable (String) -> Void) async throws -> Preview {
+    private func dryRun(_ job: Job, path: String, log: LogBuffer?, wait: TimeInterval, progress: @escaping @Sendable (String) -> Void) async throws -> Preview {
         log?.add(.status, "Checking the server folder and rsync on " + job.address)
-        let engine = try await verified(job, path: path)
+        let engine = try await verified(job, path: path, wait: wait)
         progress("Scanning folders")
         log?.add(.status, "Scanning folders (dry run, nothing is uploaded)")
         let scan = Scan(links: job.symlinks == .links)
@@ -174,9 +176,10 @@ struct Transfer: Sendable {
         return Int64(number.filter(digit))
     }
     /// Call only with the fresh dry run produced by the serial coordinator.
-    func upload(_ plan: Preview, path: String, log: LogBuffer? = nil, progress: @escaping @Sendable (String) -> Void) async throws -> Int {
+    func upload(_ plan: Preview, path: String, log: LogBuffer? = nil, wait: TimeInterval = TimeInterval(Library.defaultWait),
+                progress: @escaping @Sendable (String) -> Void) async throws -> Int {
         log?.add(.status, "Checking the server folder again before uploading")
-        let engine = try await diagnosed(plan.job, log: log) { try await verified(plan.job, path: path) }
+        let engine = try await diagnosed(plan.job, log: log) { try await verified(plan.job, path: path, wait: wait) }
         let scan = Scan(links: plan.job.symlinks == .links)
         progress("Uploading")
         log?.add(.status, "Uploading \(plan.count) changes")
