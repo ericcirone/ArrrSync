@@ -28,7 +28,7 @@ The script builds and opens the Debug app. You can also open `ArrrSync.xcodeproj
 4. Select **Preview Changes**, review the destination and planned changes, then select **Upload**. ArrrSync runs a fresh dry run before uploading and asks you to approve again if the plan changes.
 5. To automate future uploads, choose **On local changes** or **Every N minutes** in the job settings and turn on **Enable automatic uploads**. Closing the main window keeps ArrrSync running in the menu bar. Quitting stops it.
 
-ArrrSync copies new and changed files. It can overwrite server-side edits, and it keeps files that exist only on the server. It skips symlinks and special files. Use rsync exclude patterns such as `.git/` to skip files or folders.
+ArrrSync copies new and changed files. It can overwrite server-side edits, and it keeps files that exist only on the server. It skips symlinks and special files. Use rsync exclude patterns such as `.git/` to skip files or folders; lines starting with `#` are comments. New jobs start with recommended patterns that skip macOS and Windows metadata (`.DS_Store`, `._*`, `Thumbs.db` and similar), unfinished downloads and lock files. Select **Add Recommended** in an existing job to add any that are missing. Excluded files already on the server are left in place.
 
 ## SSH setup and troubleshooting
 

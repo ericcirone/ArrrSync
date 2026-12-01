@@ -51,7 +51,13 @@ struct JobEditor: View {
                     Toggle("Preserve permissions", isOn: $job.permissions)
                     Toggle("Use compression", isOn: $job.compression)
                     Toggle("Compare checksums", isOn: $job.checksum)
-                    Text("Exclude patterns · one per line")
+                    HStack {
+                        Text("Exclude patterns · one per line, # for comments")
+                        Spacer()
+                        Button("Add Recommended") { job.excludes = Job.addingRecommended(to: job.excludes) }
+                            .disabled(Job.addingRecommended(to: job.excludes) == job.excludes)
+                            .help("Skip macOS and Windows metadata, unfinished downloads and lock files.")
+                    }
                     TextEditor(text: $job.excludes).font(.body.monospaced()).frame(minHeight: 55)
                 }
                 Section("Automatic uploads") {

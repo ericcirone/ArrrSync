@@ -75,7 +75,30 @@ struct Job: Identifiable, Codable, Equatable {
     var enabled = false
     var validation: EndpointID?
     var address: String { (user.isEmpty ? "" : user + "@") + host + ":" + destination }
-    var patterns: [String] { excludes.components(separatedBy: "\n").filter { !$0.isEmpty } }
+    /// rsync exclude patterns, one per line. Lines starting with # are comments.
+    var patterns: [String] { excludes.components(separatedBy: "\n").filter { !$0.isEmpty && !$0.hasPrefix("#") } }
+    /// System clutter and unfinished files that are never the user's own work.
+    static let recommendedExcludes: [(heading: String, patterns: [String])] = [
+        ("# macOS metadata", [".DS_Store", "._*", ".Spotlight-V100/", ".Trashes/", ".fseventsd/", ".TemporaryItems/", ".DocumentRevisions-V100/"]),
+        ("# Windows metadata", ["Thumbs.db", "desktop.ini"]),
+        ("# Unfinished downloads and lock files", ["*.download/", "*.crdownload", "*.part", "~$*", "*.swp"]),
+    ]
+    /// Append the recommended patterns that are missing, leaving the user's lines as they are.
+    static func addingRecommended(to excludes: String) -> String {
+        var present = Set(excludes.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) })
+        var added: [String] = []
+        for group in recommendedExcludes {
+            let missing = group.patterns.filter { !present.contains($0) }
+            guard !missing.isEmpty else { continue }
+            if !present.contains(group.heading) { added.append(group.heading) }
+            added += missing
+            present.formUnion(missing)
+        }
+        guard !added.isEmpty else { return excludes }
+        var result = excludes
+        if !result.isEmpty && !result.hasSuffix("\n") { result += "\n" }
+        return result + added.joined(separator: "\n") + "\n"
+    }
     func check() throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Problem("Enter a job name.") }
         guard try FolderID.read(source) == folder else { throw Problem("The source folder or volume changed. Select the folder again.") }

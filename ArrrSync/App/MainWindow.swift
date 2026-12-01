@@ -63,7 +63,7 @@ struct MainWindow: View {
             Button("Preview All") { for job in model.data.jobs where job.validation != nil { model.enqueue(job) } }
         } message: { Text(model.data.jobs.filter { $0.validation != nil }.map(\.address).joined(separator: "\n") + "\nEach upload requires approval. Existing server files may be overwritten.") }
     }
-    func newJob() { guard model.ready else { return }; model.editor = Job(agent: model.data.defaultAgent) }
+    func newJob() { guard model.ready else { return }; model.editor = Job(agent: model.data.defaultAgent, excludes: Job.addingRecommended(to: "")) }
 }
 
 private struct JobDetail: View {

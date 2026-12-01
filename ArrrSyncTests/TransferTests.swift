@@ -11,4 +11,21 @@ final class TransferTests: XCTestCase {
         XCTAssertTrue(live.contains("--exclude=with space"))
         XCTAssertFalse(live.contains { $0.contains("delete") || $0 == "-a" || $0 == "--copy-links" })
     }
+    func testRecommendedExcludes() throws {
+        let fresh = Job.addingRecommended(to: "")
+        XCTAssertEqual(Job.addingRecommended(to: fresh), fresh)
+        var job = Job(source: "/a", host: "h", destination: "/d", excludes: fresh)
+        XCTAssertEqual(job.patterns.count, Job.recommendedExcludes.reduce(0) { $0 + $1.patterns.count })
+        XCTAssertFalse(job.patterns.contains { $0.hasPrefix("#") })
+        XCTAssertFalse(job.patterns.contains { $0.hasControls }) // Job.check rejects control characters
+        // Keeps the user's lines and adds only what's missing.
+        let mine = Job.addingRecommended(to: "node_modules/\n.DS_Store")
+        XCTAssertTrue(mine.hasPrefix("node_modules/\n.DS_Store\n# macOS metadata\n._*\n"))
+        XCTAssertEqual(mine.components(separatedBy: "\n").filter { $0 == ".DS_Store" }.count, 1)
+        job.excludes = "# only a comment\n.git/"
+        XCTAssertEqual(job.patterns, [".git/"])
+        let args = try Transfer().command(Job(source: "/a", host: "h", destination: "/d", excludes: fresh), engine: EngineInfo(path: "/tmp/rsync", version: "3"), dry: true).args
+        XCTAssertTrue(args.contains("--exclude=._*") && args.contains("--exclude=~$*"))
+        XCTAssertFalse(args.contains { $0.hasPrefix("--exclude=#") })
+    }
 }
