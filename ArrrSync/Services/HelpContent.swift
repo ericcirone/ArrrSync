@@ -321,7 +321,7 @@ enum HelpTopic: String, CaseIterable, Identifiable, Hashable {
             .text("**Pause Automatic Uploads** in the menu bar stops new automatic uploads for every job. A run that already started finishes. Manual uploads still work."),
             .heading("When something goes wrong"),
             .bullets([
-                "**Network problems** are retried after 30 seconds, 2 minutes and 5 minutes. After that, ArrrSync waits for the next change or interval.",
+                "**Network problems** are retried after 30 seconds, 2 minutes and 5 minutes. After that, ArrrSync waits for the next change or interval. When your Mac joins another network or a VPN connects, it tries again about 10 seconds later.",
                 "**A locked SSH agent**, such as 1Password, puts the job on hold until you approve. See **1Password SSH Agent**.",
                 "**Anything else**, such as a failed sign-in, a changed host key, a replaced server folder or a file type conflict, turns the job’s automatic uploads off. The job shows **Attention** or **Failed**. Fix the cause, then edit the job and turn automatic uploads on again. Host key and sign-in problems also need **Test Connection**.",
                 "If ArrrSync quits during a run, the run is marked **Interrupted** and that job’s automatic uploads are turned off.",
@@ -405,7 +405,7 @@ enum HelpTopic: String, CaseIterable, Identifiable, Hashable {
             .heading("“Couldn’t find the server”"),
             .text("Check the spelling of the host name or SSH alias. If the server is only reachable over a VPN, connect to the VPN first."),
             .heading("“Connection timed out” or “Connection interrupted”"),
-            .text("Check your network, VPN and firewall, and that the port is right. Automatic uploads retry network problems three times."),
+            .text("Check your network, VPN and firewall, and that the port is right. Automatic uploads retry network problems three times, and again when your Mac’s network changes, such as when a VPN connects."),
             .heading("“The server directory must exist and allow reading, writing and traversal”"),
             .text("Create the folder on the server, or fix its permissions so your account can write to it. See **Server Folder**."),
             .heading("“Use the physical server directory”"),
@@ -456,7 +456,7 @@ enum HelpTopic: String, CaseIterable, Identifiable, Hashable {
                 "ArrrSync never deletes files on the server.",
                 "It checks the server folder’s identity before each upload, and stops if the folder was replaced.",
                 "It blocks uploads that would replace a server item with a different kind of item.",
-                "Only network problems are retried automatically, and each retry starts with a new dry run.",
+                "Only network problems are retried automatically, a few times and when the network changes. Each retry starts with a new dry run.",
             ]),
             .related([.whatUploads, .hostKeys]),
         ]

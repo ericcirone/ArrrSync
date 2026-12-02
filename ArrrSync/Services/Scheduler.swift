@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import Network
 
 private final class FolderWatch {
     let changed: @Sendable () -> Void
@@ -29,6 +30,14 @@ private final class FolderWatch {
     private var timers: [UUID: Task<Void, Never>] = [:], retries: [UUID: Task<Void, Never>] = [:]
     private var firstDirty: [UUID: Date] = [:], attempts: [UUID: Int] = [:]
     private var observers: [NSObjectProtocol] = []
+    /// Jobs whose last automatic run failed with a network error. A network change tries them again.
+    /// Kept across `reload()`, and cleared when an automatic run of the job ends for any other reason.
+    private var stalled: Set<UUID> = []
+    private var kick: Task<Void, Never>?, lastKick = Date.distantPast, seenPath = false
+    private let network = NWPathMonitor()
+    /// Seconds a new network gets to settle (VPN routes, DNS) before stalled jobs try again,
+    /// and the shortest gap between two such tries, so a flapping network can't loop.
+    var settle: TimeInterval = 10, spacing: TimeInterval = 60
     init(_ model: Coordinator) {
         self.model = model
         for event in [NSWorkspace.didWakeNotification, NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
@@ -36,6 +45,11 @@ private final class FolderWatch {
                 Task { @MainActor in self?.reload() }
             })
         }
+        network.pathUpdateHandler = { [weak self] path in
+            let usable = path.status == .satisfied
+            MainActor.assumeIsolated { self?.pathChanged(usable: usable) }
+        }
+        network.start(queue: .main)
     }
     func stop() {
         timers.values.forEach { $0.cancel() }; retries.values.forEach { $0.cancel() }
@@ -81,8 +95,33 @@ private final class FolderWatch {
             firstDirty[job.id] = nil; model.enqueue(job, .automatic)
         }
     }
+    /// The monitor reports the current path first; only later updates are changes.
+    private func pathChanged(usable: Bool) {
+        defer { seenPath = true }
+        guard seenPath, usable else { return }
+        networkChanged()
+    }
+    /// The network changed: another Wi-Fi, a VPN connecting, a cable plugged in. Once it settles, try each
+    /// job stuck on a network error once more, restarting its bounded retries. Each try is an ordinary
+    /// automatic run, with its own fresh preview and checks.
+    func networkChanged() {
+        guard !stalled.isEmpty else { return }
+        kick?.cancel()
+        let delay = max(settle, lastKick.addingTimeInterval(spacing).timeIntervalSinceNow)
+        kick = Task {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            lastKick = .now; kick = nil
+            for id in stalled {
+                guard let job = model.data.jobs.first(where: { $0.id == id }) else { stalled.remove(id); continue }
+                guard allowed(job) else { continue }
+                attempts[id] = nil; retries.removeValue(forKey: id)?.cancel()
+                model.enqueue(job, .automatic)
+            }
+        }
+    }
     func finished(_ request: Request, transient: Bool) {
         let job = request.job
+        if request.automatic { if transient { stalled.insert(job.id) } else { stalled.remove(job.id) } }
         guard request.automatic, allowed(job) else { return }
         if transient {
             let delays = [30,120,300], index = attempts[job.id] ?? 0

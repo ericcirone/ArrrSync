@@ -1,14 +1,18 @@
 import XCTest
 
 private actor RecordedRunner: Running {
-    var version = 1, uploads = 0, refusing = false
+    var version = 1, uploads = 0, refusing = false, offline = false
     /// Time limits of the server checks, in order.
     var waits: [TimeInterval] = []
     func change() { version += 1 }
     func refuse(_ value: Bool) { refusing = value }
+    func disconnect(_ value: Bool) { offline = value }
     func run(_ cmd: Command, record: @escaping RecordSink) async throws {
         try await Task.sleep(for: .milliseconds(8))
         if cmd.path == "/usr/bin/ssh" && cmd.separator == 10 && !cmd.args.contains("-G") { waits.append(cmd.timeout) }
+        if offline && cmd.path == "/usr/bin/ssh" && !cmd.args.contains("-G") {
+            throw ProcessRunner.classify(255, "ssh: connect to host test.invalid port 22: Operation timed out")
+        }
         if refusing && cmd.path == "/usr/bin/ssh" && !cmd.args.contains("-G") {
             throw ProcessRunner.classify(255, "sign_and_send_pubkey: signing failed for ED25519 \"Deploy\" from agent: agent refused operation")
         }
@@ -130,6 +134,41 @@ private actor RecordedRunner: Running {
         try await waitUntil { model.active == nil && model.data.history.first?.operation == "Preview" }
         let manual = await runner.waits.last
         XCTAssertEqual(manual, 45)
+        model.pause(); try await model.flush()
+    }
+    func testNetworkChangeRetriesJobStuckOnNetworkError() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        let source = base.appending(path: "source")
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let store = Store(directory: base.appending(path: "config"))
+        var library = Library(); library.engine = "/usr/bin/true"; try store.save(library)
+        let runner = RecordedRunner()
+        let model = Coordinator(disk: store, transfer: Transfer(connection: Connection(runner: runner)))
+        try await waitUntil { model.ready }
+        let scheduler = try XCTUnwrap(model.scheduler)
+        scheduler.settle = 0.05; scheduler.spacing = 0
+        let path = try FolderID.physicalPath(source.path)
+        var job = Job(name: "Roaming", source: path, folder: try FolderID.read(path), host: "fixture", destination: "/srv/fixture", schedule: .changes, enabled: true)
+        job.validation = try await model.test(job)
+        // With no failed job, a network change does nothing.
+        scheduler.networkChanged()
+        await runner.disconnect(true)
+        try model.save(job)
+        try await waitUntil { model.active == nil && model.data.history.first?.result == "Failed" }
+        XCTAssertEqual(model.data.jobs.first?.enabled, true)
+        XCTAssertEqual(model.data.history.count, 1)
+        // Back on the VPN: the change retries the job before its 30-second backoff would.
+        await runner.disconnect(false)
+        scheduler.networkChanged()
+        try await waitUntil { model.active == nil && model.data.history.first?.result == "Success" }
+        XCTAssertEqual(model.data.history.count, 2)
+        let uploads = await runner.uploads; XCTAssertEqual(uploads, 1)
+        // Once it succeeds, later network changes leave it alone.
+        scheduler.networkChanged()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.data.history.count, 2)
         model.pause(); try await model.flush()
     }
     func testRecoveryDisablesInterruptedJob() async throws {
